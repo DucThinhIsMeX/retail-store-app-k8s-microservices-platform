@@ -211,6 +211,48 @@ resource "aws_eks_node_group" "system" {
   ]
 }
 
+# --- App Managed Node Group (AWS Academy LabRole fallback when Karpenter CreateFleet is restricted) ---
+resource "aws_launch_template" "app_nodes" {
+  count       = var.use_lab_role ? 1 : 0
+  name_prefix = "${local.name_prefix}-app-"
+
+  metadata_options {
+    http_endpoint               = "enabled"
+    http_tokens                 = "required"
+    http_put_response_hop_limit = 2
+  }
+}
+
+resource "aws_eks_node_group" "app" {
+  count           = var.use_lab_role ? 1 : 0
+  cluster_name    = aws_eks_cluster.main.name
+  node_group_name = "${local.name_prefix}-app"
+  node_role_arn   = var.lab_role_arn
+  subnet_ids      = local.private_app_subnet_ids
+  ami_type        = "AL2023_x86_64_STANDARD"
+  capacity_type   = "ON_DEMAND"
+  instance_types  = var.eks_node_instance_types
+
+  launch_template {
+    id      = aws_launch_template.app_nodes[0].id
+    version = aws_launch_template.app_nodes[0].latest_version
+  }
+
+  scaling_config {
+    desired_size = 2
+    min_size     = 2
+    max_size     = 4
+  }
+
+  update_config {
+    max_unavailable = 1
+  }
+
+  labels = {
+    workload = "app"
+  }
+}
+
 # --- Core EKS Add-ons ---
 resource "aws_eks_addon" "eks_pod_identity_agent" {
   cluster_name                = aws_eks_cluster.main.name
