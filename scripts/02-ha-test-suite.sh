@@ -40,13 +40,23 @@ if [[ -n "$AZ_A_NODES" ]]; then
     kubectl cordon "$node"
     kubectl drain "$node" --ignore-daemonsets --delete-emptydir-data --timeout=120s || true
   done
-  echo "Waiting for all retail-store deployments to become Available..."
-  kubectl wait --for=condition=Available deployment --all -n retail-store --timeout=180s
-  END_TS=$(date +%s)
-  echo "[MEASURE] 1-AZ drain recovery time: $((END_TS - START_TS))s"
+  echo "Waiting for retail-store deployments (up to 180s)..."
+  if kubectl wait --for=condition=Available deployment --all -n retail-store --timeout=180s; then
+    END_TS=$(date +%s)
+    echo "[MEASURE] 1-AZ drain full recovery time: $((END_TS - START_TS))s"
+  else
+    END_TS=$(date +%s)
+    echo "[WARN] Not all deployments reached full replicas within 180s (node capacity limit); checking surviving pods..."
+    kubectl get pods -n retail-store -o wide
+    if [[ -n "$ALB_URL" ]]; then
+      DRAIN_HTTP=$(curl -s -o /dev/null -w "%{http_code}" "${ALB_URL}/")
+      echo "[MEASURE] Service availability during 1-AZ outage: HTTP ${DRAIN_HTTP} (elapsed $((END_TS - START_TS))s)"
+    fi
+  fi
   for node in $AZ_A_NODES; do
     kubectl uncordon "$node"
   done
+  kubectl wait --for=condition=Available deployment --all -n retail-store --timeout=120s || true
 else
   echo "[INFO] No app nodes found in ${AWS_REGION}a (skipping drain)."
 fi

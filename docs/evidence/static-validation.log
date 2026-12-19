@@ -1,5 +1,5 @@
 ==========================================
-Static Validation Run: 2026-12-19T18:44:28Z
+Static Validation Run: 2026-12-19T19:04:25Z
 ==========================================
 
 --- 1. Terraform Format Check ---
@@ -27,9 +27,9 @@ Success! The configuration is valid.
 
 --- 3. Kustomize Manifest Rendering ---
 >>> Kustomize: gitops/bootstrap
-[PASS] gitops/bootstrap rendered (222 lines)
+[PASS] gitops/bootstrap rendered (214 lines)
 >>> Kustomize: gitops/infrastructure
-[PASS] gitops/infrastructure rendered (90 lines)
+[PASS] gitops/infrastructure rendered (9 lines)
 >>> Kustomize: gitops/apps/retail-store
 [PASS] gitops/apps/retail-store rendered (1066 lines)
 >>> Kustomize: gitops/optional/aiops-guardian
