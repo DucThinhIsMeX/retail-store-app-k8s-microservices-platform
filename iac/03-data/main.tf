@@ -99,9 +99,8 @@ resource "aws_security_group" "valkey" {
 
 # --- Random Passwords ---
 resource "random_password" "catalog_db" {
-  length           = 24
-  special          = true
-  override_special = "!#$%&*()-_=+[]{}<>:?"
+  length  = 24
+  special = false
 }
 
 resource "random_password" "orders_db" {
@@ -136,6 +135,7 @@ resource "aws_db_instance" "catalog" {
   db_subnet_group_name   = aws_db_subnet_group.data.name
   vpc_security_group_ids = [aws_security_group.mysql.id]
   publicly_accessible    = false
+  apply_immediately      = true
 
   backup_retention_period   = 7
   deletion_protection       = var.environment == "prod" ? true : false
@@ -169,6 +169,7 @@ resource "aws_db_instance" "orders" {
   db_subnet_group_name   = aws_db_subnet_group.data.name
   vpc_security_group_ids = [aws_security_group.postgres.id]
   publicly_accessible    = false
+  apply_immediately      = true
 
   backup_retention_period   = 7
   deletion_protection       = var.environment == "prod" ? true : false

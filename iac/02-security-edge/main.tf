@@ -187,6 +187,28 @@ resource "aws_wafv2_web_acl" "alb" {
   }
 
   rule {
+    name     = "AWSManagedRulesSQLiRuleSet"
+    priority = 25
+
+    override_action {
+      none {}
+    }
+
+    statement {
+      managed_rule_group_statement {
+        name        = "AWSManagedRulesSQLiRuleSet"
+        vendor_name = "AWS"
+      }
+    }
+
+    visibility_config {
+      cloudwatch_metrics_enabled = true
+      metric_name                = "${local.name_prefix}-waf-sqli"
+      sampled_requests_enabled   = true
+    }
+  }
+
+  rule {
     name     = "RateLimitPerIP"
     priority = 30
 

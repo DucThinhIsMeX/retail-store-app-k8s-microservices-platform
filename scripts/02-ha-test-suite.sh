@@ -78,12 +78,14 @@ fi
 echo ""
 echo "=== 6. AWS WAFv2 SQLi / XSS Block Check ==="
 if [[ -n "$ALB_URL" ]]; then
-  HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" "${ALB_URL}/?id=1%27%20OR%20%271%27=%271")
-  echo "WAF SQLi probe returned HTTP ${HTTP_CODE}"
-  if [[ "$HTTP_CODE" == "403" ]]; then
-    echo "[PASS] WAFv2 blocked SQLi probe with HTTP 403."
+  SQLI_CODE=$(curl -s -o /dev/null -w "%{http_code}" "${ALB_URL}/?id=1%27%20OR%20%271%27=%271")
+  XSS_CODE=$(curl -s -o /dev/null -w "%{http_code}" "${ALB_URL}/?q=%3Cscript%3Ealert(1)%3C/script%3E")
+  echo "WAF SQLi probe returned HTTP ${SQLI_CODE}"
+  echo "WAF XSS probe returned HTTP ${XSS_CODE}"
+  if [[ "$SQLI_CODE" == "403" && "$XSS_CODE" == "403" ]]; then
+    echo "[PASS] WAFv2 blocked SQLi and XSS probes with HTTP 403."
   else
-    echo "[WARN] Expected HTTP 403 from WAFv2, got ${HTTP_CODE}."
+    echo "[WARN] Expected HTTP 403 from WAFv2, got SQLi=${SQLI_CODE}, XSS=${XSS_CODE}."
   fi
 else
   echo "[INFO] Set ALB_URL=http://... to test WAFv2 blocking."

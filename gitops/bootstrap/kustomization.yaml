@@ -4,6 +4,7 @@ kind: Kustomization
 resources:
   - app-lbc.yaml
   - app-eso.yaml
+  - app-metrics-server.yaml
   # Karpenter requires ec2:CreateFleet / pricing:GetProducts (blocked in AWS Academy SCP).
   # Enable on standard AWS accounts; AWS Academy uses Terraform App Managed Node Group:
   # - app-karpenter.yaml
