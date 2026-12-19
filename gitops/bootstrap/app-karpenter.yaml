@@ -12,7 +12,7 @@ spec:
   source:
     repoURL: public.ecr.aws/karpenter
     chart: karpenter
-    targetRevision: 1.1.1
+    targetRevision: 1.15.0
     helm:
       valuesObject:
         replicas: 1
