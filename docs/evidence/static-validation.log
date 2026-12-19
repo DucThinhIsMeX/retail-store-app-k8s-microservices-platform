@@ -1,0 +1,42 @@
+==========================================
+Static Validation Run: 2026-12-19T18:44:28Z
+==========================================
+
+--- 1. Terraform Format Check ---
+[PASS] terraform fmt -check -recursive iac
+
+--- 2. Terraform Init & Validate (6 Layers) ---
+>>> Layer: iac/00-bootstrap
+Success! The configuration is valid.
+
+>>> Layer: iac/01-network
+Success! The configuration is valid.
+
+>>> Layer: iac/02-security-edge
+Success! The configuration is valid.
+
+>>> Layer: iac/03-data
+Success! The configuration is valid.
+
+>>> Layer: iac/04-eks
+Success! The configuration is valid.
+
+>>> Layer: iac/05-platform-addons
+Success! The configuration is valid.
+
+
+--- 3. Kustomize Manifest Rendering ---
+>>> Kustomize: gitops/bootstrap
+[PASS] gitops/bootstrap rendered (222 lines)
+>>> Kustomize: gitops/infrastructure
+[PASS] gitops/infrastructure rendered (90 lines)
+>>> Kustomize: gitops/apps/retail-store
+[PASS] gitops/apps/retail-store rendered (1066 lines)
+>>> Kustomize: gitops/optional/aiops-guardian
+[PASS] gitops/optional/aiops-guardian rendered (88 lines)
+
+--- 4. Optional Static Scanners ---
+[SKIP] kubeconform not installed
+[SKIP] trivy not installed
+
+=== ALL REQUIRED STATIC CHECKS PASSED ===

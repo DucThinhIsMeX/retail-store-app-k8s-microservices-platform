@@ -1,502 +1,226 @@
-# BÁO CÁO KIẾN TRÚC & TRIỂN KHAI NỀN TẢNG MICROSERVICES TRÊN KUBERNETES & AWS CLOUD
-
-> **Học phần:** NT114.R11 - Đồ án chuyên ngành (HK1, Năm học 2026–2027)  
-> **Đề tài:** Nghiên cứu và xây dựng nền tảng vận hành ứng dụng microservices trên Kubernetes *(Building a Platform for Deploying and Operating Microservices on Kubernetes)*  
-> **Giảng viên hướng dẫn:** ThS. Văn Thiên Luân  
-> **Sinh viên thực hiện:** Đào Đức Thịnh (`23521495` — Chủ nhiệm đề tài), Nguyễn Bá Thiện (`23521480`)  
-> **Link ứng dụng gốc (AWS Retail Store Sample App):** https://github.com/aws-containers/retail-store-sample-app *(v1.6.3)*  
-> **Link kho lưu trữ đồ án (GitOps & IaC):** https://github.com/DucThinhIsMeX/plane-k8s-microservices-platform *(nhánh lưu cũ: `archive/plane`, `archive/online-boutique`)*  
-> **Môi trường Cloud:** Amazon Web Services
+# BÁO CÁO TỔNG KẾT ĐỒ ÁN CHUYÊN NGÀNH
 
 ---
 
-## 1. Tóm tắt tổng quan (Executive Summary)
+## 1. Thông tin đề tài
 
-- **Mục tiêu:** Xây dựng nền tảng triển khai và vận hành kiến trúc microservices tách bạch chuẩn **Database-per-Service** trên **Amazon EKS** theo mô hình **AWS Cloud-Native 100%**, sử dụng ứng dụng **Retail Store Sample App (`v1.6.3`)** gồm **5 microservices đa ngôn ngữ** (**Java, Go, Node.js**) kết nối trực tiếp tới **5 dịch vụ dữ liệu & messaging AWS Managed** (**Amazon RDS MySQL Multi-AZ, Amazon DynamoDB, Amazon RDS PostgreSQL Multi-AZ, Amazon ElastiCache Redis, Amazon SQS**).
-- **Phạm vi công việc:** Thiết kế mạng Multi-AZ VPC với **2 AWS Managed NAT Gateway** (không dùng EC2 Bastion/NAT/Rancher), **Amazon EKS (`v1.35`)**, **Cluster Autoscaler**, **5 kho Amazon ECR**, **AWS Secrets Manager + External Secrets Operator**, tầng **AWS Managed Data & Messaging (`IAC/infra/modules/data/`)**, cân bằng tải 2 tầng **AWS NLB + NGINX Ingress**, **cert-manager (HTTPS Let's Encrypt)**, **ArgoCD GitOps**, **eBPF NetworkPolicy (`vpc-cni`)**, **5 HPA / 5 PDB**, giám sát **PLG** và **AIOps Guardian (Gemini AI + Telegram)**.
-- **Kết quả đạt được:** Đã triển khai và kiểm chứng hạ tầng nền EKS, Multi-AZ NAT, S3 Remote State, `vpc-cni` eBPF NetworkPolicy, Cluster Autoscaler, External Secrets Operator, HTTPS Let's Encrypt, ArgoCD, PLG và AIOps Guardian (`Gemini AI` + Telegram); đồng thời hoàn thiện nâng cấp toàn bộ tầng dữ liệu sang **AWS Managed Services** (`RDS Multi-AZ`, `DynamoDB`, `ElastiCache`, `SQS`) và kiểm chuẩn thành công với `terraform validate` & `kubectl kustomize`.
-
----
-
-## 2. Kiến trúc tổng quan & Chi tiết từng phần
-
-### 2.1. Sơ đồ kiến trúc tổng quan toàn hệ thống (Master Architecture)
-
-Sơ đồ dưới đây mô tả toàn cảnh bức tranh kiến trúc từ quy trình **CI/CD & GitOps**, **Hạ tầng AWS Managed Multi-AZ**, các phân hệ bên trong **Amazon EKS (`v1.35`)**, đến luồng truy cập của **Người dùng Internet** và các **Dịch vụ bên ngoài**:
-
-```mermaid
-flowchart TB
-    USER["Người dùng Internet
-HTTPS shop/aiops.34.198.4.145.sslip.io"]
-
-    subgraph EXT["Dịch vụ bên ngoài & Giám sát thông minh"]
-        LE["Let's Encrypt ACME CA
-Cấp chứng chỉ TLS HTTP-01"]
-        GEMINI["Google Gemini API
-gemini-3.5-flash-lite"]
-        TG["Telegram Bot API
-@dacn_helper_bot"]
-    end
-
-    subgraph DEVOPS["1. DevSecOps CI & GitOps Control"]
-        DEV["Kỹ sư DevOps"] -->|"git push (main)"| GH["GitHub Repository
-IAC/, k8s/, .github/"]
-        GH --> GHA["GitHub Actions CI (5 Stages)
-Terraform · Trivy · Kustomize · Kubeconform · ECR Sync"]
-    end
-
-    subgraph AWS_CLOUD["2. Hạ tầng Thuần AWS Managed (VPC vpc-0da59e3802599ed6e · 10.0.0.0/16 · us-east-1a & 1b)"]
-        direction TB
-
-        subgraph PUB["Public Subnets (10.0.1.0/24 & 10.0.2.0/24)"]
-            NLB["AWS Network Load Balancer (L4)
-Public IP: 34.198.4.145 (Ports 80, 443)"]
-            NAT["2 x AWS Managed NAT Gateway (Multi-AZ)
-EIP: 34.234.125.145 & 54.197.61.65"]
-        end
-
-        ECR["Amazon ECR (5 Private Repos: retail-dev/*)
-IMMUTABLE + scan_on_push"]
-        VPCE["S3 VPC Gateway Endpoint + S3 State
-Pull Image Layers & Terraform Remote State"]
-        ASM["AWS Secrets Manager
-retail/dev/catalog-db & orders-db"]
-
-        subgraph PAAS["Vùng Dịch vụ Dữ liệu & Messaging AWS Managed (Multi-AZ / Serverless)"]
-            RDS_MY[("Amazon RDS MySQL 8.0
-Multi-AZ · Encrypted gp3")]
-            RDS_PG[("Amazon RDS PostgreSQL 16
-Multi-AZ · Encrypted gp3")]
-            DDB_AWS[("Amazon DynamoDB
-Serverless Table retail-dev-carts")]
-            REDIS_AWS[("Amazon ElastiCache Redis 7.0
-cache.t3.micro :6379")]
-            SQS_AWS(("Amazon SQS
-Serverless Queue retail-dev-orders"))
-        end
-
-        subgraph PRIV["Private Subnets (10.0.11.0/24 & 10.0.12.0/24) — Amazon EKS v1.35"]
-            EKS_CP["AWS Managed EKS Control Plane
-(API Server, etcd, Scheduler 24/7)"]
-
-            subgraph NODES["EKS Managed Node Group (4 x t3.medium · min 2 - max 5 · IMDSv2 HopLimit=2)"]
-                ING["Namespace ingress-nginx & cert-manager
-2 NGINX Pods (2 AZ) + Let's Encrypt Issuer"]
-                ARGO["Namespace argocd
-ArgoCD (retail-store & retail-addons)"]
-                CSI["VPC CNI (eBPF NetPol), CA & ESO
-Cluster Autoscaler + Metrics Server + EBS CSI"]
-                RETAIL["Namespace retail
-10 App Pods (5 Microservices x 2) + 5 HPA + 5 PDB + 6 NetPol"]
-                MON["Namespace monitoring (PLG + AIOps)
-Prometheus · Alertmanager · Grafana · Loki · Promtail · AIOps Guardian"]
-            end
-        end
-    end
-
-    USER -->|"HTTPS (:443)"| NLB
-    NLB -->|"Cross-Zone TCP -> NodePort"| ING
-    ING -->|"L7 TLS Termination -> :80"| RETAIL
-    ING -->|"L7 TLS Termination -> :8080"| MON
-    GH -.->|"Auto-Sync main"| ARGO
-    ARGO -->|"Triển khai & Self-Heal"| RETAIL
-    GHA -.->|"Sync 5 Images (sync_ecr=true)"| ECR
-    NODES -.->|"Pull Images"| ECR
-    ECR -.->|"Layers qua Backbone AWS"| VPCE
-    RETAIL -->|"TCP 3306 / 5432 / 6379"| PAAS
-    RETAIL -.->|"AWS SDK HTTPS (DynamoDB & SQS)"| PAAS
-    CSI <-->|"Đồng bộ Secret (ESO)"| ASM
-    NODES -.->|"Outbound Multi-AZ"| NAT
-    ING <-->|"ACME HTTP-01"| LE
-    MON -->|"Phân tích sự cố SRE"| GEMINI
-    MON -->|"Gửi cảnh báo sự cố"| TG
-```
+| Hạng mục | Thông tin chi tiết |
+| :--- | :--- |
+| **Học phần** | NT114.R11 - Đồ án chuyên ngành (HK1, Năm học 2026-2027) |
+| **Đề tài** | Nghiên cứu và xây dựng nền tảng vận hành ứng dụng microservices trên Kubernetes *(Building a Platform for Deploying and Operating Microservices on Kubernetes)* |
+| **Giảng viên hướng dẫn** | ThS. Văn Thiên Luân |
+| **Sinh viên thực hiện** | Đào Đức Thịnh (`23521495` - Chủ nhiệm đề tài) |
+| | Nguyễn Bá Thiện (`23521480`) |
+| **Ứng dụng mẫu** | `aws-containers/retail-store-sample-app` (`v1.6.3`) |
+| **Kho mã nguồn (GitHub)** | `https://github.com/DucThinhIsMeX/plane-k8s-microservices-platform` |
+| **Vùng triển khai (AWS Region)** | `ap-southeast-1` (2 Availability Zones: `ap-southeast-1a`, `ap-southeast-1b`) |
 
 ---
 
-### 2.2. Phần 1 — Hạ tầng Mạng & AWS Managed Cloud (`VPC, NAT Gateway, EKS, ECR`)
+## 2. Tóm tắt tổng quan và nâng cấp so với kiến trúc cũ
 
-#### Sơ đồ chi tiết hạ tầng AWS Managed
+Quá trình tái cấu trúc toàn bộ mã nguồn (clean rebuild) nhằm loại bỏ các thành phần dư thừa, xung đột cấu hình và rủi ro bảo mật ở phiên bản cũ, hướng tới một kiến trúc **AWS Cloud-Native 2-AZ High Availability** chuẩn mực, tách biệt rạch ròi môi trường `dev` (tối ưu chi phí thử nghiệm) và `prod` (sẵn sàng cao 2-AZ).
 
-```mermaid
-flowchart TB
-    IGW["Internet Gateway (IGW)"]
-    S3["Amazon S3 (ECR Image Layers)"]
-
-    subgraph VPC["VPC 10.0.0.0/16 (us-east-1)"]
-        subgraph AZ1["Availability Zone us-east-1a"]
-            PUB1["Public Subnet A (10.0.1.0/24)
-AWS NLB + NAT Gateway A (34.234.125.145)"]
-            PRIV1["Private Subnet A (10.0.11.0/24)
-2 x EKS Nodes t3.medium (rt-private-a)"]
-        end
-
-        subgraph AZ2["Availability Zone us-east-1b"]
-            PUB2["Public Subnet B (10.0.2.0/24)
-AWS NLB + NAT Gateway B (54.197.61.65)"]
-            PRIV2["Private Subnet B (10.0.12.0/24)
-2 x EKS Nodes t3.medium (rt-private-b)"]
-        end
-
-        VPCE["S3 VPC Gateway Endpoint
-Gắn cả 2 Private Route Tables"]
-    end
-
-    ECR["Amazon ECR (5 Private Repos)
-retail-dev/ui, catalog, carts, orders, checkout (:1.6.3)"]
-
-    IGW <--> PUB1
-    IGW <--> PUB2
-    PRIV1 -->|"0.0.0.0/0 Outbound"| PUB1
-    PRIV2 -->|"0.0.0.0/0 Outbound"| PUB2
-    PRIV1 & PRIV2 -->|"S3 Prefix List"| VPCE
-    VPCE --> S3
-    PRIV1 & PRIV2 -.->|"Pull Images qua IAM Node Role"| ECR
-```
-
-#### Cấu hình chi tiết Hạ tầng (`IAC/`)
-
-| Thành phần | Tài nguyên AWS / Module | Thông số cấu hình | Mục đích thiết kế | Tham chiếu |
-| :--- | :--- | :--- | :--- | :--- |
-| **Mạng Multi-AZ** | Module `network` | VPC `10.0.0.0/16`, `2` Public Subnets (`10.0.1.0/24`, `10.0.2.0/24`), `2` Private Subnets (`10.0.11.0/24`, `10.0.12.0/24`). | Phân tách vùng biên công khai và vùng tính toán nội bộ trên `us-east-1a` & `us-east-1b`. | [main.tf](IAC/infra/modules/network/main.tf) |
-| **NAT & Định tuyến nội bộ** | `aws_nat_gateway` (x2), `aws_vpc_endpoint` | **2 AWS Managed NAT Gateways** (`us-east-1a` & `us-east-1b`, mỗi AZ có Private Route Table riêng) + **S3 VPC Gateway Endpoint**. | Loại bỏ SPOF tầng mạng khi 1 AZ gặp sự cố; pull image layer từ S3 nội bộ không qua NAT. | [main.tf](IAC/infra/modules/network/main.tf) |
-| **Cụm Kubernetes & Auto-Scaler** | Module `eks` (`retail-dev-eks`), `cluster-autoscaler` | **Amazon EKS `v1.35`**, Node Group `4 x t3.medium` (`min = 2`, `max = 5`), bật EKS add-on **`vpc-cni` (`enableNetworkPolicy: "true"`)** và **Cluster Autoscaler (`v1.32.0`)**. | AWS quản lý Control Plane 24/7; thực thi eBPF NetworkPolicy ở kernel và tự scale số Node theo Pod Pending. | [main.tf](IAC/infra/modules/eks/main.tf), [cluster-autoscaler.yaml](k8s/addons/cluster-autoscaler.yaml) |
-| **AWS Managed Data & Messaging** | Module `data` (`RDS`, `DynamoDB`, `ElastiCache`, `SQS`) | **RDS MySQL 8.0 Multi-AZ**, **RDS PostgreSQL 16 Multi-AZ** (`db.t3.micro`, mã hóa `gp3`), **DynamoDB** (`PAY_PER_REQUEST`, PITR), **ElastiCache Redis 7.0** (`cache.t3.micro`), **SQS** (`SSE`). | Chuyển toàn bộ tầng dữ liệu sang dịch vụ quản trị AWS; SG chỉ mở cổng `3306`/`5432`/`6379` từ VPC `10.0.0.0/16`. | [main.tf](IAC/infra/modules/data/main.tf) |
-| **Quản lý State & Secret AWS** | S3 Backend, **AWS Secrets Manager**, **ESO** | `terraform.tfstate` lưu tập trung trên S3 (`robot-shop-tfstate-302913438297`, `use_lockfile = true`); mật khẩu RDS tự sinh qua `random_password` lưu vào **AWS Secrets Manager** và đồng bộ qua **ESO**. | Đảm bảo tái lập IaC an toàn; loại bỏ hoàn toàn mật khẩu DB khỏi Git. | [backend.tf](IAC/infra/envs/dev/backend.tf), [external-secrets.yaml](k8s/overlays/aws-eks/external-secrets.yaml) |
-| **Bảo mật Node IAM** | `terraform_data.eks_nodes_imdsv2` | Bật EC2 IMDSv2 với `http_put_response_hop_limit = 2`, gắn IAM Node Role. | Cho phép Pod gọi AWS Secrets Manager, DynamoDB, SQS và pull ECR không cần Access Key tĩnh. | [main.tf](IAC/infra/modules/eks/main.tf) |
-| **Container Registry** | Module `ecr` (`retail-dev/*`) | `5` Private Repositories (`ui`, `catalog`, `carts`, `orders`, `checkout`), bật `IMMUTABLE`, `scan_on_push = true`, AES256, giữ `15` images. | Cô lập toàn bộ app image nội bộ; chống ghi đè tag. | [main.tf](IAC/infra/modules/ecr/main.tf) |
-
-**Giải thích các lựa chọn thiết kế hạ tầng:**
-
-- **Vì sao tách Public Subnet và Private Subnet?** Chỉ những thành phần bắt buộc phải giao tiếp trực tiếp với Internet (AWS NLB, NAT Gateway) mới nằm ở Public Subnet. Toàn bộ Worker Node và Pod nằm trong Private Subnet, không có Public IP, nên không thể bị truy cập trực tiếp từ Internet — giảm tối đa bề mặt tấn công.
-- **Vì sao gắn tag `kubernetes.io/role/elb = 1` (Public) và `kubernetes.io/role/internal-elb = 1` (Private)?** Đây là cơ chế để AWS tự chọn đúng subnet khi Kubernetes tạo Load Balancer: Service `type: LoadBalancer` dạng `internet-facing` sẽ được đặt vào subnet có tag `elb` (Public), còn Load Balancer nội bộ đặt vào subnet có tag `internal-elb` (Private). Thiếu tag này, NLB không xác định được subnet để khởi tạo.
-- **Vì sao dùng AWS Managed NAT Gateway thay vì máy EC2 NAT/Bastion?** Node trong Private Subnet vẫn cần kết nối ra ngoài (gọi Let's Encrypt, Gemini API, Telegram API, tải image public). NAT Gateway do AWS vận hành, tự mở rộng băng thông, không cần vá hệ điều hành hay quản trị SSH như một máy EC2 tự dựng. Private Route Table định tuyến `0.0.0.0/0` về NAT Gateway.
-- **Vì sao thêm S3 VPC Gateway Endpoint?** Amazon ECR lưu các layer của image trên Amazon S3. Gateway Endpoint giúp lưu lượng pull image từ Node tới S3 đi hoàn toàn trong mạng nội bộ AWS, không đi qua NAT Gateway, nên nhanh hơn và không phát sinh phí xử lý dữ liệu qua NAT.
-- **Vì sao chọn `4 x t3.medium` (`min 2`, `max 5`)?** Mỗi node có `2` vCPU / `4` GiB RAM, tổng cộng `8` vCPU / `16` GiB — đủ chứa `15` Pod của `retail` cùng các add-on (ingress-nginx, cert-manager, ArgoCD, PLG, EBS CSI, ESO, Cluster Autoscaler) và còn dư để HPA tăng Pod. Node Group trải trên 2 Private Subnet ở 2 AZ để một AZ gặp sự cố vẫn còn node phục vụ; kết hợp **Cluster Autoscaler** tự mở rộng lên tối đa `5` node khi thiếu tài nguyên.
-- **Vì sao bật IMDSv2 với `HopLimit = 2`?** Mặc định IMDSv2 chỉ cho phép `1` bước mạng (hop), nên tiến trình chạy trong container (cách Node thêm 1 hop) không đọc được thông tin IAM của Node. Nâng lên `2` cho phép các Pod hệ thống như EBS CSI Driver sử dụng quyền IAM của Node để tạo ổ EBS mà không phải lưu Access Key tĩnh trong cluster.
-- **Vì sao ECR bật `IMMUTABLE`, `scan_on_push` và Lifecycle `15` images?** `IMMUTABLE` cấm ghi đè một tag đã tồn tại (ví dụ `:1.6.3`), đảm bảo phiên bản đang chạy không thể bị thay thế âm thầm; `scan_on_push` tự quét lỗ hổng CVE mỗi khi đẩy image; Lifecycle Policy chỉ giữ `15` image mới nhất mỗi repository để kiểm soát dung lượng lưu trữ.
-
----
-
-### 2.3. Phần 2 — Cân bằng tải 2 tầng, Routing & Bảo mật HTTPS
-
-#### Sơ đồ chi tiết luồng Cân bằng tải & Cấp chứng chỉ TLS
-
-```mermaid
-flowchart LR
-    CLIENT["Trình duyệt / Client
-HTTPS :443 (HTTP :80 -> 308)"] -->|"DNS *.sslip.io -> 34.198.4.145"| NLB["Tầng 1: AWS NLB (Layer 4)
-Public Subnets · Cross-Zone LB"]
-
-    NLB -->|"TCP NodePort 31755/32576
-Health Check 4 Worker Nodes"| KP["kube-proxy trên Worker Nodes
-(Private Subnets us-east-1a & 1b)"]
-
-    KP -->|"Phân phối tới 2 Pod NGINX"| NGINX1["ingress-nginx Pod #1
-(10.0.11.150 · us-east-1a)"]
-    KP -->|"Phân phối tới 2 Pod NGINX"| NGINX2["ingress-nginx Pod #2
-(10.0.12.72 · us-east-1b)"]
-
-    NGINX1 & NGINX2 -->|"Tầng 2 (L7): TLS Termination
-ssl-redirect: true"| ROUTES{"Host-based Routing"}
-
-    ROUTES -->|"shop.34.198.4.145.sslip.io"| SVC_UI["Service ui :80
-(Namespace retail)"]
-    ROUTES -->|"aiops.34.198.4.145.sslip.io"| SVC_AI["Service aiops-guardian :8080
-(Namespace monitoring)"]
-    ROUTES -->|"/.well-known/acme-challenge/*"| CM["cert-manager (HTTP-01)
-ClusterIssuer letsencrypt-prod"]
-```
-
-#### Cấu hình chi tiết Cân bằng tải & TLS (`k8s/addons/`, `k8s/overlays/aws-eks/`)
-
-- **Mô hình cân bằng tải 2 tầng (Two-Tier L4 + L7):**
-  - **Tầng 1 — AWS NLB (Layer 4):** Cấu hình qua annotation `aws-load-balancer-type: "nlb"`, `aws-load-balancer-scheme: "internet-facing"`, `aws-load-balancer-cross-zone-load-balancing-enabled: "true"` ([ingress-nginx-values.yaml](k8s/addons/ingress-nginx-values.yaml)). Chịu tải và failover ở cấp Node/Availability Zone, cung cấp IP Public cố định (`34.198.4.145`) vì Worker Nodes nằm trong Private Subnets.
-  - **Tầng 2 — NGINX Ingress Controller (Layer 7):** Triển khai `replicaCount: 2` nằm ở `2` AZ (`us-east-1a` & `us-east-1b`), giữ nhiệm vụ TLS Termination, ép chuyển hướng `HTTP -> HTTPS` (`ssl-redirect: "true"`) và định tuyến theo tên miền (`Host`).
-- **Domain động & Chứng chỉ số tự động:**
-  - Sử dụng dịch vụ DNS `sslip.io` phân giải trực tiếp `shop.34.198.4.145.sslip.io` và `aiops.34.198.4.145.sslip.io` về IP công khai của NLB.
-  - **cert-manager** dùng `ClusterIssuer/letsencrypt-prod` (ACME HTTP-01) ([cert-manager-issuers.yaml](k8s/addons/cert-manager-issuers.yaml)) cấp và gia hạn tự động 2 chứng chỉ `retail-tls-cert` ([ingress-tls-patch.yaml](k8s/overlays/aws-eks/ingress-tls-patch.yaml)) và `aiops-tls-cert` ([aiops-ingress.yaml](k8s/addons/aiops-ingress.yaml)). Ingress chỉ cần khai báo annotation `cert-manager.io/cluster-issuer: "letsencrypt-prod"` và khối `tls` là cert-manager tự xin chứng chỉ.
-
-**Giải thích các lựa chọn thiết kế:**
-
-- **Vì sao vẫn cần AWS NLB khi phía sau đã có NGINX?** Worker Node nằm trong Private Subnet, không có IP công khai. NLB là điểm vào duy nhất từ Internet, đồng thời health-check và chia kết nối đều cho các Node ở cả 2 AZ (`cross-zone`). NGINX đảm nhiệm phần Layer 7 (giải mã TLS, đọc tên miền, chọn Service đích). Hai tầng làm hai việc khác nhau, không trùng lặp.
-- **Vì sao chọn NLB (Layer 4) thay vì ALB (Layer 7)?** NLB chuyển tiếp nguyên gói TCP, để NGINX giữ toàn quyền xử lý TLS và định tuyến bằng tài nguyên `Ingress` chuẩn của Kubernetes (manifest không phụ thuộc vào nhà cung cấp cloud). NLB cũng có độ trễ thấp và địa chỉ IP ổn định, thuận tiện gắn với domain `sslip.io`.
-- **Vì sao NGINX chạy `2` replica?** Nếu chỉ có 1 Pod NGINX, sự cố của Pod đó hoặc Node chứa nó sẽ làm sập toàn bộ lối vào hệ thống. `2` replica nằm ở 2 AZ loại bỏ điểm lỗi đơn (Single Point of Failure).
-- **Vì sao dùng `sslip.io`?** Đây là dịch vụ DNS wildcard tự phân giải tên miền có chứa IP (ví dụ `shop.34.198.4.145.sslip.io` → `34.198.4.145`), nên không cần mua và cấu hình domain riêng nhưng vẫn là tên miền hợp lệ để Let's Encrypt cấp chứng chỉ.
-- **Vì sao dùng ACME HTTP-01 và `ssl-redirect: "true"`?** Với HTTP-01, Let's Encrypt xác minh quyền sở hữu domain bằng cách gọi `http://<domain>/.well-known/acme-challenge/...`; cert-manager tự tạo Pod và Ingress tạm để trả lời, không cần quyền chỉnh sửa DNS. Annotation `nginx.ingress.kubernetes.io/ssl-redirect: "true"` buộc mọi truy cập HTTP chuyển sang HTTPS (mã `308`) để dữ liệu người dùng luôn được mã hóa. Chứng chỉ Let's Encrypt có hạn `90` ngày và được cert-manager tự gia hạn trước khi hết hạn.
-
----
-
-### 2.4. Phần 3 — Kiến trúc Ứng dụng Microservices, Database-per-Service, Lưu trữ & Chịu tải
-
-#### Sơ đồ chi tiết Ứng dụng Retail Store (`namespace: retail`) & AWS Managed Data
-
-```mermaid
-flowchart TB
-    ING["NGINX Ingress (retail-ingress)"] -->|"HTTP :80 -> :8080"| UI["ui (Java Spring Boot)
-2-5 Pods (HPA 70%) · PDB min 1"]
-
-    subgraph NETPOL["EKS Namespace retail (eBPF NetworkPolicy: deny-all + whitelist)"]
-        UI -->|"HTTP :80 -> :8080"| CATALOG["catalog (Go)
-2-5 Pods (HPA 75%) · PDB min 1"]
-        UI -->|"HTTP :80 -> :8080"| CARTS["carts (Java Spring Boot)
-2-4 Pods (HPA 75%) · PDB min 1"]
-        UI -->|"HTTP :80 -> :8080"| ORDERS["orders (Java Spring Boot)
-2-4 Pods (HPA 75%) · PDB min 1"]
-        UI -->|"HTTP :80 -> :8080"| CHECKOUT["checkout (Node.js)
-2-4 Pods (HPA 75%) · PDB min 1"]
-
-        CHECKOUT -->|"HTTP /orders :80"| ORDERS
-    end
-
-    subgraph AWS_MANAGED["AWS Managed Data & Messaging (Ngoài EKS · Multi-AZ / Serverless)"]
-        CATALOG -->|"TCP :3306 (SG VPC)"| MYSQL[("Amazon RDS MySQL 8.0
-Multi-AZ · Encrypted gp3")]
-        CARTS -->|"AWS SDK (IAM)"| DDB[("Amazon DynamoDB
-Table retail-dev-carts")]
-        ORDERS -->|"TCP :5432 (SG VPC)"| PG[("Amazon RDS PostgreSQL 16
-Multi-AZ · Encrypted gp3")]
-        ORDERS -.->|"AWS SDK (IAM)"| SQS(("Amazon SQS
-Queue retail-dev-orders"))
-        CHECKOUT -->|"TCP :6379 (SG VPC)"| REDIS[("Amazon ElastiCache Redis 7.0
-cache.t3.micro")]
-    end
-```
-
-#### Bảng cấu hình chi tiết Microservices, Tài nguyên Pod & Resilience (`k8s/base/`, `k8s/overlays/aws-eks/`)
-
-| Service | Ngôn ngữ / Công nghệ | Cổng | `Requests` → `Limits` (CPU · RAM) | Dịch vụ AWS Managed Data / Messaging | HPA (`autoscaling/v2`) & PDB | NetworkPolicy cô lập |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **`ui`** | Java Spring Boot (`:1.6.3`) | `:80 -> :8080` | Req `150m` · `384Mi`<br>Lim `500m` · `512Mi` | Stateless (BFF / Gateway nội bộ) | HPA `2–5` Pods · `70%` (`105m`/Pod)<br>PDB `minAvailable: 1` | `ui-policy` chỉ nhận `:8080` từ namespace `ingress-nginx` & `monitoring`. |
-| **`catalog`** | Go (`:1.6.3`) | `:80 -> :8080` | Req `100m` · `128Mi`<br>Lim `400m` · `256Mi` | **Amazon RDS MySQL 8.0** (Multi-AZ, SG `:3306`, Secret `catalog-db` từ AWS Secrets Manager) | HPA `2–5` Pods · `75%` (`75m`/Pod)<br>PDB `minAvailable: 1` | `catalog` chỉ nhận `:8080` từ `ui` & namespace `monitoring`. |
-| **`carts`** | Java Spring Boot (`:1.6.3`) | `:80 -> :8080` | Req `150m` · `384Mi`<br>Lim `500m` · `512Mi` | **Amazon DynamoDB** (Serverless table `retail-dev-carts`, PITR bật sẵn) | HPA `2–4` Pods · `75%` (`112.5m`/Pod)<br>PDB `minAvailable: 1` | `carts` chỉ nhận `:8080` từ `ui` & namespace `monitoring`. |
-| **`orders`** | Java Spring Boot (`:1.6.3`) | `:80 -> :8080` | Req `150m` · `384Mi`<br>Lim `500m` · `512Mi` | **Amazon RDS PostgreSQL 16** (Multi-AZ, SG `:5432`, Secret `orders-db`) + **Amazon SQS** (`retail-dev-orders`) | HPA `2–4` Pods · `75%` (`112.5m`/Pod)<br>PDB `minAvailable: 1` | `orders` chỉ nhận `:8080` từ `ui`, `checkout` & namespace `monitoring`. |
-| **`checkout`** | Node.js (`:1.6.3`) | `:80 -> :8080` | Req `100m` · `128Mi`<br>Lim `300m` · `256Mi` | **Amazon ElastiCache Redis 7.0** (`cache.t3.micro`, SG `:6379`) | HPA `2–4` Pods · `75%` (`75m`/Pod)<br>PDB `minAvailable: 1` | `checkout` chỉ nhận `:8080` từ `ui` & namespace `monitoring`. |
-
-- **Giải thích cơ chế tính và lý do chọn ngưỡng HPA (`70%` / `75%`) & Tài nguyên Pod:**
-  - **Cơ sở tính toán của Kubernetes HPA (`averageUtilization`):** Tỷ lệ `%` của HPA **không tính trên tổng CPU của Worker Node hay `limits`**, mà tính trên **`resources.requests.cpu`** của mỗi Pod. Ví dụ: `ui` có `requests.cpu = 150m` với ngưỡng `70%` nghĩa là HPA kích hoạt scale-out khi mức tiêu thụ trung bình vượt **`105m` (`0.105` vCPU)/Pod**; `catalog` và `checkout` có `requests.cpu = 100m` với ngưỡng `75%` tương ứng **`75m`/Pod**; `carts` và `orders` (`150m`) tương ứng **`112.5m`/Pod**.
-  - **Phân bổ tài nguyên theo runtime:** Nhóm dịch vụ **Java Spring Boot** (`ui`, `carts`, `orders`) cần bộ nhớ heap JVM lớn khi khởi động và xử lý nên cấu hình `150m` CPU / `384Mi` RAM (`limit 500m / 512Mi`); trong khi **Go** (`catalog`) và **Node.js** (`checkout`) gọn nhẹ hơn nên chỉ cần `100m` CPU / `128Mi` RAM (`limit 300–400m / 256Mi`).
-  - **Vì sao chọn ngưỡng `70%` cho `ui` và `75%` cho các service backend:**
-    1. **Ưu tiên tuyến đầu (`ui`):** `ui` nhận toàn bộ traffic từ Ingress và đóng vai trò BFF điều phối 4 backend, nên đặt `minReplicas = 2`, `PDB minAvailable = 1` và ngưỡng scale sớm hơn (`70%` = `105m`) để tránh thắt cổ chai ở tầng tiếp nhận.
-    2. **Dự phòng khoảng đệm khởi động (`25%–30%`):** Khi tải vượt `75%` của `requests` (`75m–112.5m`), Pod vẫn còn dư dải CPU kéo dài lên tới `limits` (`300m–500m`) để phục vụ request trong lúc Pod mới đang boot/warm-up JVM, không bị nghẽn đột ngột.
-    3. **Chống scale nhiễu (Flapping) & vừa quỹ node `4 x t3.medium`:** Mức CPU nền lúc nhàn rỗi đo thực tế đạt `1%–8%`; ngưỡng `70%–75%` giúp không scale nhầm khi có dao động nhỏ, đồng thời tổng tài nguyên khi scale lên trần (`maxReplicas = 4–5`) vẫn nằm gọn trong năng lực của cụm `4` node `t3.medium` (`8` vCPU, `16` GiB RAM).
-- **Thực thi NetworkPolicy ở tầng eBPF & siết `ui-policy` ([network-policies.yaml](k8s/base/04-resilience/network-policies.yaml)):**
-  - EKS add-on `vpc-cni` bật `enableNetworkPolicy: "true"` (`--enable-network-policy=true` trên `aws-eks-nodeagent`) để thực thi toàn bộ `11` policy trực tiếp tại kernel Linux bằng eBPF.
-  - `ui-policy` chỉ cho phép traffic cổng `:8080` từ namespace `ingress-nginx` và `monitoring`; **`deny-all`** chặn mặc định mọi kết nối khác; 5 cặp policy ứng dụng/datastore cô lập đúng chuẩn Database-per-Service.
-- **High Availability (`minReplicas: 2` + `5` PDB):** Cả `5` microservice (`ui`, `catalog`, `carts`, `orders`, `checkout`) đều chạy tối thiểu `2` Pod (`minReplicas: 2`) kèm `PodDisruptionBudget` (`minAvailable: 1`) — khi nâng cấp hoặc thay thế Node, Kubernetes chỉ được phép di dời Pod nếu vẫn còn ít nhất `1` Pod đang chạy, đảm bảo zero-downtime.
-- **Quản lý bí mật an toàn với AWS Secrets Manager:** Mật khẩu MySQL (`catalog-db`) và PostgreSQL (`orders-db`) được lưu trên **AWS Secrets Manager** và đồng bộ vào Kubernetes Secret qua **External Secrets Operator** (`ClusterSecretStore/aws-secrets-manager`, [external-secrets.yaml](k8s/overlays/aws-eks/external-secrets.yaml)), loại bỏ hoàn toàn mật khẩu dạng Base64 khỏi Git.
-- **Health Check (Probe) để Kubernetes tự phục hồi:** Nhóm Java dùng `readinessProbe` `/actuator/health/readiness` (`initialDelaySeconds: 15`) và `livenessProbe` `/actuator/health/liveness` (`initialDelaySeconds: 30`); `catalog` và `checkout` dùng `/health` (`10s` / `20s`). Readiness quyết định Pod có được nhận traffic hay không (Pod chưa sẵn sàng bị loại khỏi Service), Liveness quyết định Pod có bị khởi động lại hay không. Nhóm Java có thời gian chờ dài hơn vì JVM khởi động chậm hơn Go/Node.js — đặt quá ngắn sẽ khiến Pod bị kill khi chưa kịp khởi động xong.
-- **Tách biệt tầng dữ liệu bằng AWS Managed Services ([remove-local-datastores.yaml](k8s/overlays/aws-eks/remove-local-datastores.yaml), [cloud-native-patch.yaml](k8s/overlays/aws-eks/cloud-native-patch.yaml)):**
-  - `k8s/base/` giữ bộ manifest độc lập cloud (chạy được trên mọi cụm K8s); còn `k8s/overlays/aws-eks/` loại bỏ toàn bộ `5` datastore Pod/Service nội bộ (`$patch: delete`) và cấu hình `5` microservices kết nối trực tiếp tới **RDS MySQL Multi-AZ**, **RDS PostgreSQL Multi-AZ**, **DynamoDB**, **ElastiCache Redis**, **Amazon SQS**.
-  - **Vì sao chuyển sang AWS Managed?** Loại bỏ hoàn toàn rủi ro mất dữ liệu của `emptyDir` (DynamoDB Local, Redis) và điểm lỗi đơn AZ của `StatefulSet + EBS 1 replica`; tận dụng tự động backup, mã hóa KMS/AES256 và Multi-AZ failover của AWS.
-
----
-
-### 2.5. Phần 4 — Quy trình CI/CD DevSecOps & GitOps (`GitHub Actions -> ArgoCD`)
-
-#### Sơ đồ chi tiết Pipeline CI/CD & Thứ tự ArgoCD Sync-Wave (`0 → 4`)
-
-```mermaid
-flowchart TB
-    subgraph CI["GitHub Actions DevSecOps CI (.github/workflows/ci-cd.yml)"]
-        direction LR
-        S1["Stage 1: Terraform CI
-fmt -check & validate (v1.16.4)"] --> S2["Stage 2: DevSecOps Scan
-Trivy Config (IAC/ & k8s/)"]
-        S2 --> S3["Stage 3: GitOps Validate
-Kustomize + Kubeconform v1.35.0
-+ Python YAML addons"]
-        S3 -->|"sync_ecr=true"| S4["Stage 4: ECR Sync & CVE Scan
-Pull 5 app images -> ECR + Trivy UI"]
-        S4 --> S5["Stage 5: GitOps Tag Bump
-Cập nhật image-patch.yaml [skip ci]"]
-    end
-
-    subgraph CD["ArgoCD GitOps Delivery (retail-store & retail-addons · Sync-Wave -1 -> 4)"]
-        direction LR
-        W0["Wave -1 / 0: Nền tảng & Bảo mật
-ClusterSecretStore + ExternalSecret
-6 NetPol (deny-all + 5 apps)"] --> W1["Wave 1: Core Services
-catalog (Go), carts (Java)
-orders (Java)"]
-        W1 --> W2["Wave 2: Thanh toán
-checkout (Node.js)"]
-        W2 --> W3["Wave 3: Giao diện
-ui (Java Spring Boot)"]
-        W3 --> W4["Wave 4: Edge & Chịu tải
-retail-ingress + TLS Cert
-5 HPA + 5 PDB"]
-    end
-
-    S5 -->|"Push commit lên nhánh main"| W0
-```
-
-#### Cấu hình chi tiết CI/CD & GitOps
-
-- **CI DevSecOps ([ci-cd.yml](.github/workflows/ci-cd.yml)):** Chạy trên sự kiện `push` / `pull_request` vào `main` (`IAC/**`, `k8s/**`) và `workflow_dispatch`:
-  - Kiểm chuẩn Terraform (`terraform fmt -check`, `terraform validate`), quét misconfiguration bằng **Trivy**, dựng manifest Kustomize và kiểm tra tương thích Kubernetes API **v1.35.0** bằng **Kubeconform** cùng kiểm tra cú pháp YAML của ArgoCD/addons.
-  - Khi kích hoạt `sync_ecr=true`, pipeline tự động đồng bộ `5` app images lên Amazon ECR, quét CVE image `ui` và commit tag mới vào [image-patch.yaml](k8s/overlays/aws-eks/image-patch.yaml) với cờ `[skip ci]` để tránh lặp vô hạn.
-- **Kustomize Overlay ([kustomization.yaml](k8s/overlays/aws-eks/kustomization.yaml)):** Kế thừa `k8s/base`, thêm [external-secrets.yaml](k8s/overlays/aws-eks/external-secrets.yaml) và áp dụng `4` bản vá cho AWS Cloud-Native: gỡ bỏ 5 datastore nội bộ ([remove-local-datastores.yaml](k8s/overlays/aws-eks/remove-local-datastores.yaml)), trỏ 5 app image sang ECR ([image-patch.yaml](k8s/overlays/aws-eks/image-patch.yaml)), trỏ endpoint RDS/DynamoDB/ElastiCache/SQS ([cloud-native-patch.yaml](k8s/overlays/aws-eks/cloud-native-patch.yaml)), và gắn TLS + domain `sslip.io` ([ingress-tls-patch.yaml](k8s/overlays/aws-eks/ingress-tls-patch.yaml)).
-- **ArgoCD Application ([application.yaml](k8s/99-argocd/application.yaml), [addons-application.yaml](k8s/99-argocd/addons-application.yaml)):** ArgoCD quản lý đồng thời **`retail-store`** (`k8s/overlays/aws-eks`, `Sync-Wave -1 → 4`, `prune: true`, `selfHeal: true`, `ServerSideApply=true`, `ignoreDifferences` trên `/spec/replicas` cho HPA) và **`retail-addons`** (`k8s/addons/` với `directory.exclude: "*-values.yaml"`).
-- **Trivy Security Gate:** Pipeline CI bật `severity: 'CRITICAL'` với `exit-code: '1'` để chặn build ngay khi phát hiện lỗi cấu hình hoặc lỗ hổng `CRITICAL`.
-
-**Giải thích các lựa chọn thiết kế CI/CD & GitOps:**
-
-- **Vì sao CI không build image mà tập trung kiểm chuẩn hạ tầng & manifest?** Ứng dụng sử dụng image chính thức `v1.6.3` do AWS phát hành, nên phần do nhóm tự viết là mã hạ tầng (`IAC/`) và manifest (`k8s/`). CI kiểm tra sớm (Shift-left) hai phần này: lỗi cú pháp Terraform, YAML sai schema Kubernetes `v1.35` hay cấu hình bảo mật kém bị phát hiện ngay trên GitHub, trước khi ArgoCD đồng bộ xuống cluster.
-- **Trivy đặt `severity: 'CRITICAL'` với `exit-code: '1'`:** Chặn build ngay lập tức nếu phát hiện lỗi cấu hình hoặc lỗ hổng mức `CRITICAL`, đồng thời không làm gãy pipeline bởi các cảnh báo `HIGH`/`MEDIUM` từ manifest chuẩn của nhà phát hành.
-- **Vì sao commit bump tag có `[skip ci]`?** Stage 5 do bot tự commit lên `main`; nếu không có `[skip ci]`, commit này lại kích hoạt pipeline, tạo vòng lặp vô hạn.
-- **Vì sao Sync-Wave sắp xếp theo thứ tự `0 → 4`?** Thứ tự bám theo quan hệ phụ thuộc giữa các thành phần:
-  - **Wave 0** — Datastore, PVC và NetworkPolicy tạo trước: microservice vừa khởi động sẽ kết nối database ngay, nếu database chưa có sẽ lỗi và restart liên tục; NetworkPolicy có trước giúp Pod sinh ra đã nằm trong vùng bảo vệ.
-  - **Wave 1** — `catalog`, `carts`, `orders` chỉ phụ thuộc database của riêng chúng.
-  - **Wave 2** — `checkout` gọi `orders` khi tạo đơn, nên chạy sau `orders`.
-  - **Wave 3** — `ui` gọi cả 4 backend, nên chạy sau cùng trong nhóm ứng dụng.
-  - **Wave 4** — Ingress, HPA, PDB: chỉ mở cửa nhận traffic từ Internet khi toàn bộ backend đã sẵn sàng.
-- **Vì sao bật `prune: true` và `selfHeal: true`?** `prune` tự xóa tài nguyên trên cluster khi nó bị xóa khỏi Git; `selfHeal` tự khôi phục mọi thay đổi thủ công bằng `kubectl` về đúng trạng thái trong Git. Nhờ đó Git là nguồn sự thật duy nhất (Single Source of Truth), cluster không bị "trôi cấu hình" (configuration drift).
-- **Vì sao `ignoreDifferences` trên `/spec/replicas`?** Git khai báo `replicas: 2` cho `ui`, nhưng khi tải tăng HPA sẽ nâng lên `3–5` Pod. Nếu ArgoCD so sánh cả trường này, `selfHeal` sẽ kéo số Pod về `2`, HPA lại nâng lên — hai bên giằng co liên tục. Bỏ qua trường này giao toàn quyền số lượng Pod cho HPA.
-- **Vì sao `ServerSideApply=true`?** Cơ chế apply phía server do API Server tính toán và ghi nhận chủ sở hữu từng trường (field manager), tránh lỗi annotation `last-applied-configuration` vượt giới hạn kích thước với manifest lớn và hạn chế xung đột khi nhiều controller cùng cập nhật một tài nguyên.
-
----
-
-### 2.6. Phần 5 — Hệ thống Giám sát PLG Observability & AIOps Guardian
-
-#### Sơ đồ chi tiết luồng Metrics, Logs & Chẩn đoán sự cố AI
-
-```mermaid
-flowchart LR
-    subgraph RETAIL_TARGETS["Nguồn dữ liệu Namespace retail & Nodes"]
-        JAVA["ui, carts, orders
-/actuator/prometheus (:8080)"]
-        GONODE["catalog, checkout
-/metrics (:8080)"]
-        NODES["4 EKS Nodes & Pod Logs
-stdout / stderr"]
-    end
-
-    subgraph PLG["PLG Stack (Namespace monitoring)"]
-        PROM["Prometheus Server
-Retention 24h · Scrape 15s (UP)"]
-        PROMTAIL["Promtail DaemonSet (4 Nodes)"]
-        LOKI["Loki Log Store (ready)"]
-        GRAFANA["Grafana LoadBalancer
-Dashboard retail-eks-overview"]
-        AM["Alertmanager
-4 Rules (retail-platform-alerts)"]
-    end
-
-    subgraph AIOPS_FLOW["AIOps Incident Pipeline"]
-        AIOPS["AIOps Guardian (Python 3.12)
-ClusterRole Read-Only · :8080"]
-        K8S["Kubernetes API Server
-Đọc Pods / Events / HPA"]
-        GEMINI["Gemini AI API
-gemini-3.5-flash-lite (+ fallback)"]
-        TG["Telegram Bot (@dacn_helper_bot)"]
-        WEB["Web Dashboard
-https://aiops.34.198.4.145.sslip.io"]
-    end
-
-    JAVA -->|"ServiceMonitor retail-java-services"| PROM
-    GONODE -->|"ServiceMonitor retail-go-node-services"| PROM
-    AIOPS -->|"ServiceMonitor aiops-guardian-monitor"| PROM
-    NODES --> PROMTAIL --> LOKI
-    PROM & LOKI --> GRAFANA
-    PROM -->|"Đánh giá 4 Rules"| AM
-    AM -->|"Webhook AlertmanagerConfig"| AIOPS
-    AIOPS -->|"Truy vấn ngữ cảnh thực tế"| K8S
-    AIOPS -->|"Gửi sự cố + ngữ cảnh"| GEMINI
-    AIOPS -->|"Đẩy phân tích & lệnh xử lý"| TG
-    AIOPS --- WEB
-```
-
-#### Cấu hình chi tiết PLG & AIOps ([k8s/addons/](k8s/addons/))
-
-**a) Thu thập Metrics — Prometheus & ServiceMonitor** ([monitoring-values.yaml](k8s/addons/monitoring-values.yaml), [retail-servicemonitors.yaml](k8s/addons/retail-servicemonitors.yaml))
-
-| ServiceMonitor | Đối tượng thu thập | Endpoint | Chu kỳ |
-| :--- | :--- | :--- | :--- |
-| `retail-java-services` | `ui`, `carts`, `orders` (Spring Boot) | `/actuator/prometheus` qua port `http` | `15s` |
-| `retail-go-node-services` | `catalog` (Go), `checkout` (Node.js) | `/metrics` qua port `http` | `15s` |
-| `aiops-guardian-monitor` | `aiops-guardian` | `/metrics` qua port `http` | `15s` |
-
-- **Vì sao tách 2 ServiceMonitor cho ứng dụng?** Spring Boot xuất metrics tại `/actuator/prometheus`, còn Go/Node.js xuất tại `/metrics` — mỗi nhóm cần một đường dẫn khác nhau.
-- **Vì sao `serviceMonitorSelectorNilUsesHelmValues: false`?** Mặc định Prometheus chỉ đọc các ServiceMonitor do chính Helm chart tạo ra. Tắt tùy chọn này để Prometheus tự phát hiện mọi ServiceMonitor trong cluster (bao gồm 3 ServiceMonitor do nhóm tự viết).
-- **Vì sao thu thập mỗi `15s` và lưu `24h`?** `15s` đủ mịn để luật cảnh báo (cửa sổ `2m`–`5m`) phản ứng trong vòng 1–2 phút; lưu `24h` đủ để điều tra các sự cố gần nhất trong khi giữ Prometheus trong mức tài nguyên `requests 100m / 384Mi`, `limits 500m / 768Mi`.
-
-**b) Thu thập Log & Trực quan hóa — Loki, Promtail, Grafana** ([loki-values.yaml](k8s/addons/loki-values.yaml), [retail-grafana-dashboard.yaml](k8s/addons/retail-grafana-dashboard.yaml))
-
-- **Promtail** chạy dạng DaemonSet (mỗi node 1 Pod) để đọc log `stdout/stderr` của mọi container trên node đó và đẩy về **Loki** (giữ log `48h`). Dùng DaemonSet vì log nằm trên đĩa của từng node — node nào cũng phải có agent thu gom.
-- **Grafana** dùng chung từ `kube-prometheus-stack` (tắt Grafana riêng của `loki-stack` để tránh chạy 2 bản), nạp sẵn 3 datasource `Prometheus`, `Loki`, `Alertmanager`.
-- **Dashboard `retail-eks-overview` gồm 7 panel:** `Retail Store Ready Pods`, `UI HPA Replicas`, `Ingress Request Rate (req/s)`, `Retail Container Restarts (1h)`, `CPU Usage by Retail Pod (Apps & DBs)`, `Memory Usage by Retail Pod (Apps & DBs)`, `Retail Store Microservices Live Logs (Loki + Promtail)` — cho phép xem sức khỏe Pod, trạng thái co giãn, lưu lượng, tài nguyên và log trên cùng một màn hình.
-
-**c) 4 luật cảnh báo — `PrometheusRule/retail-platform-alerts`** ([retail-alerts.yaml](k8s/addons/retail-alerts.yaml))
-
-| Luật | Biểu thức PromQL | `for` | Mức độ | Ý nghĩa | Vì sao cần luật này & vì sao chọn ngưỡng |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **`RetailPodCrashLooping`** | `rate(kube_pod_container_status_restarts_total{namespace="retail"}[5m]) > 0` | `1m` | `critical` | Có container trong `retail` bị restart trong 5 phút gần nhất. | Restart liên tục thường do lỗi khởi động, thiếu bộ nhớ (OOMKilled) hoặc mất kết nối database — ảnh hưởng trực tiếp người dùng nên xếp `critical`. Ngưỡng `> 0` vì trong vận hành bình thường số restart phải bằng `0`. |
-| **`RetailPodNotReady`** | `sum by (pod) (kube_pod_status_ready{namespace="retail", condition="true"}) == 0` | `2m` | `warning` | Pod vẫn chạy nhưng không vượt qua `readinessProbe` kéo dài quá 2 phút. | Pod NotReady bị loại khỏi Service, làm giảm năng lực phục vụ mà không gây restart nên luật 1 không phát hiện được. Chờ `2m` để bỏ qua khoảng khởi động bình thường (readiness của Java bắt đầu kiểm tra sau `15s` và JVM cần thêm thời gian làm nóng). |
-| **`RetailHighCPUUsage`** | `sum by (pod) (rate(container_cpu_usage_seconds_total{namespace="retail", container!=""}[2m])) > 0.35` | `2m` | `warning` | Một Pod dùng trên `0.35` vCPU (`350m`) liên tục 2 phút. | `350m` = `70%` của `limits.cpu = 500m` (nhóm Java và MySQL): cảnh báo trước khi Pod chạm trần và bị Kubernetes bóp CPU (throttling) làm tăng độ trễ. Ngưỡng này có hiệu lực với các Pod có `limits.cpu` từ `400m` trở lên (`ui`, `carts`, `orders`, `catalog`, `catalog-mysql`); với Pod có `limits` ≤ `300m`, tình trạng quá tải được phản ánh qua HPA và luật 4. |
-| **`RetailHPAMaxedOut`** | `kube_horizontalpodautoscaler_status_current_replicas{namespace="retail"} >= kube_horizontalpodautoscaler_spec_max_replicas{namespace="retail"}` | `2m` | `warning` | HPA đã tăng số Pod lên bằng `maxReplicas` và giữ nguyên 2 phút. | Khi đã chạm trần, HPA không thể mở rộng thêm — nếu tải tiếp tục tăng, hệ thống sẽ quá tải. Luật này báo sớm để người vận hành tăng `maxReplicas` hoặc tăng node. |
-
-- **Vì sao chọn đúng 4 luật này?** Bốn luật bao phủ 4 trạng thái lỗi phổ biến nhất của một microservice trên Kubernetes theo thứ tự nghiêm trọng: **chết/khởi động lại** (luật 1) → **sống nhưng không phục vụ được** (luật 2) → **phục vụ nhưng sắp quá tải** (luật 3) → **cơ chế tự co giãn đã cạn** (luật 4).
-- **Vì sao mọi luật đều có `for`?** Chỉ gửi cảnh báo khi điều kiện kéo dài, tránh báo động giả do dao động tức thời (ví dụ CPU tăng vọt vài giây lúc khởi động).
-- **Vì sao gắn nhãn `service: retail` và `release: monitoring`?** `release: monitoring` để Prometheus Operator nhận diện và nạp bộ luật; `service: retail` để Alertmanager tách riêng cảnh báo của ứng dụng và chuyển cho AIOps Guardian.
-
-**d) Định tuyến cảnh báo — `AlertmanagerConfig/retail-aiops-routing`** ([alertmanager-aiops-config.yaml](k8s/addons/alertmanager-aiops-config.yaml))
-
-| Tham số | Giá trị | Ý nghĩa & lý do |
+| Khía cạnh | Phiên bản cũ (Legacy) | Phiên bản mới (Clean Rebuild) |
 | :--- | :--- | :--- |
-| `matchers` | `service = retail` | Chỉ chuyển cảnh báo của ứng dụng Retail Store sang AIOps, không chuyển các cảnh báo hệ thống mặc định của `kube-prometheus-stack` → tránh nhiễu và tiết kiệm lượt gọi Gemini API. |
-| `groupBy` | `alertname`, `service` | Gộp nhiều Pod cùng gặp một loại lỗi thành **một** thông báo thay vì gửi hàng loạt tin nhắn rời rạc. |
-| `groupWait` | `10s` | Chờ 10 giây để gom các cảnh báo cùng nhóm trước khi gửi lần đầu — vừa nhanh vừa không gửi lẻ tẻ. |
-| `groupInterval` | `1m` | Cảnh báo mới phát sinh trong một nhóm đã gửi sẽ được gửi bổ sung sau tối thiểu 1 phút. |
-| `repeatInterval` | `1h` | Sự cố chưa được xử lý chỉ nhắc lại mỗi 1 giờ — tránh làm phiền người vận hành và tránh gọi Gemini lặp lại cho cùng một sự cố. |
-| `sendResolved` | `true` | Gửi thông báo khi sự cố đã hết để người vận hành biết hệ thống đã trở lại bình thường. |
-| `webhookConfigs.url` | `http://aiops-guardian.monitoring.svc.cluster.local:8080/webhook/alertmanager` | Địa chỉ nội bộ của AIOps Guardian — cảnh báo không đi ra Internet trước khi được xử lý. |
-
-**e) AIOps Guardian — chẩn đoán sự cố bằng AI** ([aiops-guardian.yaml](k8s/addons/aiops-guardian.yaml))
-
-- **Luồng xử lý:** Nhận webhook từ Alertmanager → truy vấn Kubernetes API lấy trạng thái Pod, Event gần nhất và HPA của namespace `retail` → gửi cảnh báo kèm ngữ cảnh thực tế tới Gemini → nhận phân tích gồm **nguyên nhân gốc rễ, mức độ ảnh hưởng, lệnh `kubectl` đề xuất** → gửi về Telegram và hiển thị trên Web Dashboard.
-- **Vì sao gửi kèm ngữ cảnh cluster cho AI?** Một cảnh báo chỉ cho biết "cái gì" đang lỗi; Event và trạng thái Pod/HPA cho biết "vì sao" (ví dụ probe timeout, OOMKilled, không thu được metrics). Có ngữ cảnh, AI đưa ra chẩn đoán sát thực tế thay vì câu trả lời chung chung.
-- **Vì sao `ClusterRole` chỉ có quyền `get`, `list`?** AIOps chỉ được **đọc** `pods`, `pods/log`, `events`, `nodes`, `services`, `deployments`, `replicasets`, `horizontalpodautoscalers` — không có quyền sửa/xóa. Theo nguyên tắc quyền tối thiểu (Least Privilege): AI chỉ **đề xuất** lệnh xử lý, con người quyết định có thực thi hay không, tránh rủi ro AI tự thay đổi hệ thống sai.
-- **Vì sao có cơ chế dự phòng nhiều tầng?** AIOps thử lần lượt các model `gemini-3.5-flash-lite` → `gemini-flash-lite-latest` → `gemini-2.5-flash-lite`; nếu tất cả đều lỗi (mất mạng, hết hạn mức), hệ thống chuyển sang **bộ luật chẩn đoán nội bộ** (rule-based, phản hồi tức thì). Nhờ đó người vận hành luôn nhận được cảnh báo và gợi ý xử lý.
-- **Bảo mật thông tin xác thực:** `GEMINI_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` lưu trong Kubernetes Secret `aiops-secrets` được tạo trực tiếp trên cluster, không commit vào Git.
-- **Tài nguyên:** `requests 25m / 48Mi`, `limits 150m / 128Mi` — AIOps chỉ xử lý khi có cảnh báo nên cấu hình nhẹ để không chiếm tài nguyên của ứng dụng.
-
+| **Cấu trúc IaC** | Gộp chung, còn sót `terraform.tfstate` ở root và `IAC/infra/envs/dev` | Phân tầng 6 lớp độc lập (`00-bootstrap` → `05-platform-addons`), khóa state bằng S3 native (`use_lockfile = true` trên Terraform `>= 1.10`) |
+| **Tách biệt môi trường** | Thiếu cơ chế toggle `dev` / `prod` nhất quán | Tách rõ `iac/envs/dev.tfvars` và `iac/envs/prod.tfvars` (NAT GW, Interface Endpoints, Multi-AZ RDS, Valkey Replication) |
+| **Ingress & Edge** | NLB + NGINX Ingress + cert-manager gây phức tạp tầng proxy | **AWS Application Load Balancer (ALB)** (`target-type: ip`) kết hợp **AWS WAFv2** và tùy chọn **ACM + Route 53** |
+| **Compute & Autoscaling** | Cluster Autoscaler truyền thống, có thành phần Bastion/EC2 phụ | **System Managed Node Group** (taint `CriticalAddonsOnly=true:NoSchedule`) + **Karpenter** ưu tiên ARM64 Graviton (`c7g`/`m7g`/`t4g`) với Spot/On-Demand |
+| **Danh tính & Phân quyền** | `aws-auth` ConfigMap cũ, IRSA rời rạc | **EKS Access Entries** (`API` mode) và **EKS Pod Identity** (`pods.eks.amazonaws.com`) |
+| **Lưu trữ dữ liệu** | Có thành phần in-cluster DB/Redis/RabbitMQ | 100% **AWS Managed Services** (RDS MySQL, RDS PostgreSQL, ElastiCache Valkey, DynamoDB, SQS + DLQ) đặt tại Isolated Subnets |
+| **Bảo mật Git & Secret** | `.env` từng bị theo dõi trong Git index | Đã gỡ `.env` khỏi Git (`git rm --cached`), siết chặt `.gitignore`, đồng bộ secret qua **AWS Secrets Manager + ESO** |
+| **AIOps (Tùy chọn)** | Gắn chặt vào luồng chính và phụ thuộc file `.env` cục bộ | Tách riêng sang `gitops/optional/aiops-guardian/`, mặc định tắt trong bootstrap, đọc secret qua `ExternalSecret` |
 
 ---
 
-## 3. Quy trình thực hiện & Kết quả
+## 3. Phân tích kiến trúc AWS Cloud-Native 2-AZ HA
 
-### 3.1. Quy trình triển khai từng phần
+### 3.1. Sơ đồ kiến trúc tổng thể
 
-1. **Phần 1 — Khởi tạo hạ tầng AWS Managed bằng Terraform ([IAC/](IAC)):**
-   - Cấu hình Remote State trên Amazon S3 (`backend.tf` + `backend.hcl`), thực thi `terraform init`, `terraform plan`, `terraform apply` trên `IAC/infra/envs/dev` để dựng VPC Multi-AZ (`us-east-1a`, `us-east-1b`), **2 AWS Managed NAT Gateways**, S3 VPC Gateway Endpoint, cụm **Amazon EKS `retail-dev-eks` (`v1.35`)** (`4` nodes `t3.medium`, IMDSv2 `HopLimit = 2`), add-on `vpc-cni` (`enableNetworkPolicy: "true"`), `5` private Amazon ECR repos (`retail-dev/*`), và tầng **AWS Managed Data & Messaging** (**RDS MySQL 8.0 Multi-AZ**, **RDS PostgreSQL 16 Multi-AZ**, **DynamoDB**, **ElastiCache Redis 7.0**, **Amazon SQS**, cùng **AWS Secrets Manager**).
-2. **Phần 2 — Đồng bộ 5 App Container Images lên Amazon ECR:**
-   - Đăng nhập ECR từ AWS CLI, kéo `5` microservice images chính chủ `v1.6.3` (`ui`, `catalog`, `carts`, `orders`, `checkout`), gắn tag `:1.6.3` và đẩy lên 5 kho Amazon ECR nội bộ.
-3. **Phần 3 — Cài đặt thành phần nền EKS, HTTPS & ArgoCD GitOps (qua Helm & `kubectl`):**
-   - Cài đặt **AWS EBS CSI Driver** (`StorageClass/ebs-gp3`), **Metrics Server**, **Cluster Autoscaler**, **External Secrets Operator**, **NGINX Ingress Controller** (tạo AWS NLB công khai IP `34.198.4.145`), **cert-manager** (`ClusterIssuer/letsencrypt-prod`) và **ArgoCD**.
-   - Cập nhật địa chỉ IPv4 công khai của AWS NLB vào domain động `shop.<IP>.sslip.io` và `aiops.<IP>.sslip.io` trên Git, áp dụng ArgoCD Applications ([application.yaml](k8s/99-argocd/application.yaml), [addons-application.yaml](k8s/99-argocd/addons-application.yaml)) để triển khai theo thứ tự **Sync-Wave `-1 → 4`**.
-4. **Phần 4 — Cài đặt PLG Observability, AIOps Guardian & Kiểm chứng vận hành:**
-   - Cài đặt **Prometheus Stack + Grafana + Loki + Promtail** (qua Helm/manifest), áp dụng `3` `ServiceMonitor`, dashboard `retail-eks-overview`, `4` Prometheus alert rules và `AlertmanagerConfig` trỏ về webhook của AIOps.
-   - Tạo Kubernetes Secret `aiops-secrets` chứa API key ngoài Git, triển khai **AIOps Guardian** và Ingress HTTPS; kiểm chứng trực tiếp eBPF NetworkPolicy, HTTPS endpoints, trạng thái ArgoCD, Prometheus targets, Grafana và luồng cảnh báo Gemini AI + Telegram.
-5. **Phần 5 — Thu hồi & Dọn dẹp hạ tầng (`terraform destroy`):**
-   - Xóa ArgoCD Application, namespace `retail` (cùng 3 ổ EBS PVC), các Service `LoadBalancer` và secret trên AWS Secrets Manager trước khi chạy `terraform destroy`, đảm bảo không còn tài nguyên AWS bị bỏ sót.
+```mermaid
+flowchart TB
+    User["Người dùng / Client"] --> WAF["AWS WAFv2 (Common + BadInputs + RateLimit)"]
+    WAF --> ALB["Application Load Balancer (Public Subnets, 2 AZ)"]
 
-### 3.2. Kết quả kiểm chuẩn & triển khai thực tế trên AWS EKS
+    subgraph VPC["VPC 10.0.0.0/16 (ap-southeast-1a, ap-southeast-1b)"]
+        subgraph Pub["Public Subnets (/20 x 2 AZ)"]
+            ALB
+            NAT["NAT Gateway (1 ở dev, 2 ở prod)"]
+        end
 
-- **Kiểm chuẩn tĩnh & Kiến trúc AWS Cloud-Native mới nâng cấp:** `terraform fmt -check` và `terraform validate` trên `IAC/infra/envs/dev` hợp lệ (`Success!`); `kubectl kustomize k8s/overlays/aws-eks` biên dịch sạch sẽ chỉ còn `5` microservice Deployments (`10` app Pods ở mức tối thiểu `minReplicas: 2`) kết nối trực tiếp tới **RDS MySQL Multi-AZ**, **RDS PostgreSQL Multi-AZ**, **DynamoDB**, **ElastiCache Redis**, **Amazon SQS** (đã loại bỏ hoàn toàn 5 datastore Pods/PVCs nội bộ).
-- **Kết quả kiểm chứng thực tế trên AWS EKS (phiên triển khai trước khi nâng cấp module `data/`):**
-  - **Hạ tầng nền & Bảo mật:** Terraform Remote State trên S3 (`robot-shop-tfstate-302913438297`), VPC Multi-AZ với **2 AWS Managed NAT Gateways**, `Amazon EKS v1.35` (`4` nodes `Ready`), add-on `vpc-cni` (`--enable-network-policy=true` chặn thành công `orders -> catalog-mysql:3306`), **Cluster Autoscaler** (`v1.32.0`, `Running`), **External Secrets Operator** đồng bộ từ **AWS Secrets Manager** (`SecretSynced | Ready: True`).
-  - **GitOps, Ingress TLS, PLG & AIOps:** ArgoCD (`retail-store` & `retail-addons`) đạt `Synced | Healthy`, `5` HPA (`minReplicas: 2`) và `5` PDB (`ALLOWED DISRUPTIONS = 1`); `retail-tls-cert` & `aiops-tls-cert` `READY = True` (`HTTP 200` trên `shop` & `aiops`); Prometheus (`8/8` targets `UP`), Loki `ready`, Grafana (`HTTP 200`, `retail-eks-overview`), AIOps Guardian (`Gemini AI` + Telegram Bot).
-  - **Dọn dẹp hạ tầng (`terraform destroy`):** Đã thu hồi sạch `45` tài nguyên AWS, xác nhận `0` tài nguyên phát sinh chi phí còn sót lại.
+        subgraph Priv["Private App Subnets (/19 x 2 AZ) - EKS & Karpenter"]
+            UI["ui :8080"]
+            Catalog["catalog :8080"]
+            Carts["carts :8080"]
+            Checkout["checkout :8080"]
+            Orders["orders :8080"]
+            ESO["External Secrets Operator"]
+            Loki["Loki / Prometheus / OTel"]
+        end
+
+        subgraph Data["Isolated Data Subnets (/20 x 2 AZ) - Route Local Only"]
+            RDSMySQL["RDS for MySQL 8.0 (Multi-AZ ở prod)"]
+            RDSPG["RDS for PostgreSQL 16 (Multi-AZ ở prod)"]
+            Valkey["ElastiCache for Valkey 7.2 (TLS + Auth)"]
+        end
+
+        VPCE_GW["VPC Gateway Endpoints (S3, DynamoDB)"]
+        VPCE_IF["VPC Interface Endpoints (ECR, STS, SM, SQS - prod)"]
+    end
+
+    ALB --> UI
+    UI --> Catalog
+    UI --> Carts
+    UI --> Checkout
+    UI --> Orders
+    Checkout --> Orders
+
+    Catalog -->|3306| RDSMySQL
+    Orders -->|5432| RDSPG
+    Checkout -->|6379 TLS| Valkey
+    Carts -->|Pod Identity| VPCE_GW --> DDB["Amazon DynamoDB (PITR + KMS)"]
+    Orders -->|Pod Identity| SQS["Amazon SQS + DLQ (KMS)"]
+    ESO -->|Pod Identity| SM["AWS Secrets Manager"]
+    Loki -->|Pod Identity| VPCE_GW --> S3["Amazon S3 (Loki Logs)"]
+```
+
+### 3.2. Bảng ánh xạ Microservices (`v1.6.3`) sang AWS Managed Services
+
+Toàn bộ tên biến môi trường, cổng kết nối, đường dẫn kiểm tra sức khỏe (`/health`, `/actuator/health/readiness`) và tên image được kiểm chứng trực tiếp từ mã nguồn gốc `aws-containers/retail-store-sample-app` tag `v1.6.3`:
+
+| Microservice | Image (`v1.6.3`) | Cổng & Probe | AWS Managed Service | Cơ chế xác thực & Kết nối |
+| :--- | :--- | :--- | :--- | :--- |
+| `ui` | `public.ecr.aws/aws-containers/retail-store-sample-ui:1.6.3` | `8080`, `/actuator/health/readiness` | Application Load Balancer + WAFv2 | Gọi nội bộ qua ClusterIP (`catalog`, `carts`, `checkout`, `orders`) |
+| `catalog` | `public.ecr.aws/aws-containers/retail-store-sample-catalog:1.6.3` | `8080`, `/health` | Amazon RDS for MySQL 8.0 (`gp3`, KMS) | Biến `RETAIL_CATALOG_PERSISTENCE_*` đồng bộ từ Secrets Manager qua ESO |
+| `carts` | `public.ecr.aws/aws-containers/retail-store-sample-cart:1.6.3` | `8080`, `/actuator/health/readiness` | Amazon DynamoDB (`PAY_PER_REQUEST`, PITR, GSI `idx_global_customerId`) | EKS Pod Identity (`carts` SA) + DynamoDB Gateway Endpoint |
+| `checkout` | `public.ecr.aws/aws-containers/retail-store-sample-checkout:1.6.3` | `8080`, `/health` | Amazon ElastiCache for Valkey 7.2 (TLS + `auth_token`) | Biến `RETAIL_CHECKOUT_PERSISTENCE_REDIS_URL` (`rediss://...`) qua ESO |
+| `orders` | `public.ecr.aws/aws-containers/retail-store-sample-orders:1.6.3` | `8080`, `/actuator/health/readiness` | Amazon RDS for PostgreSQL 16 + Amazon SQS (+ DLQ) | DB credentials qua ESO; SQS qua EKS Pod Identity (`orders` SA) |
+
+### 3.3. Lý do chọn Amazon SQS thay Amazon MQ RabbitMQ trên kiến trúc 2 AZ
+
+Trong `retail-store-sample-app` (`v1.6.3`), dịch vụ `orders` hỗ trợ cả `rabbitmq` và `sqs` thông qua cấu hình `RETAIL_ORDERS_MESSAGING_PROVIDER`. Khi thiết kế hạ tầng 2 AZ (`ap-southeast-1a`, `ap-southeast-1b`), nhóm lựa chọn **Amazon SQS kết hợp Dead-Letter Queue (DLQ, `maxReceiveCount = 3`)** thay vì Amazon MQ for RabbitMQ vì các lý do kỹ thuật sau:
+
+1. **Bài toán Quorum trên 2 AZ:** Amazon MQ for RabbitMQ không cung cấp chế độ Active/Standby 2-AZ (khác với ActiveMQ), mà chỉ hỗ trợ Single-instance (1 AZ, không HA) hoặc Cluster 3 broker. Nếu ép triển khai cụm 3 broker vào 2 AZ (phân bổ 2 broker ở AZ-A và 1 broker ở AZ-B), khi AZ-A gặp sự cố sẽ mất 2/3 node, dẫn đến mất quorum và gián đoạn hoàn toàn hàng đợi.
+2. **Độ sẵn sàng mặc định Multi-AZ của SQS:** Amazon SQS là dịch vụ serverless được AWS phân tán dữ liệu trên nhiều AZ trong region theo mặc định, không cần quản lý broker, không có điểm nghẽn quorum khi 1 AZ mất kết nối.
+3. **Bảo mật & Chi phí:** SQS hỗ trợ mã hóa SSE-KMS, truy cập không cần static credential thông qua EKS Pod Identity, và tính phí theo lượng thông điệp thực tế (tiết kiệm đáng kể so với 3 broker EC2 chạy 24/7).
 
 ---
 
-## 4. Hạn chế hiện tại & Hướng phát triển
+## 4. Thiết kế chi tiết từng tầng
 
-- **Hạn chế hiện tại:**
-  - Bộ module **AWS Managed Data & Messaging** mới nâng cấp (`RDS MySQL Multi-AZ`, `RDS PostgreSQL Multi-AZ`, `DynamoDB`, `ElastiCache`, `SQS`) đã được kiểm chuẩn tĩnh (`terraform validate`, `kubectl kustomize`), cần chạy `terraform apply` trên phiên AWS tiếp theo để kiểm chứng trực tiếp end-to-end.
-  - `Prometheus` và `Loki` trong namespace `monitoring` hiện dùng lưu trữ ngắn hạn trong Pod (`24h`/`48h`), và các Pod sử dụng chung IAM Node Role qua IMDSv2 thay vì phân tách từng ServiceAccount bằng IRSA / EKS Pod Identity.
-- **Hướng phát triển:**
-  - Áp dụng **IRSA / EKS Pod Identity** theo nguyên tắc Least Privilege riêng cho từng microservice (`carts` chỉ truy cập bảng DynamoDB, `orders` chỉ truy cập queue SQS).
-  - Tích hợp thêm kiểm thử tải (`k6`) tự động trong pipeline trước khi phát hành và gắn lưu trữ dài hạn (Amazon S3/EBS) cho `Loki` và `Prometheus`.
+### 4.1. Tầng Mạng (`iac/01-network`)
+- **Không gian địa chỉ:** VPC `10.0.0.0/16` phân bổ 6 subnet trên 2 AZ, giữ nguyên dải `10.0.128.0/17` cho mở rộng tương lai:
+  - Public Subnets (`/20`): `10.0.0.0/20`, `10.0.16.0/20` (gắn tag `kubernetes.io/role/elb=1`).
+  - Private App Subnets (`/19`): `10.0.32.0/19`, `10.0.64.0/19` (gắn tag `kubernetes.io/role/internal-elb=1` và `karpenter.sh/discovery`).
+  - Isolated Data Subnets (`/20`): `10.0.96.0/20`, `10.0.112.0/20` (bảng định tuyến chỉ chứa tuyến `local`, hoàn toàn tách biệt khỏi Internet).
+- **NAT Gateway:** Hỗ trợ biến `single_nat_gateway` (`true` ở `dev` để tiết kiệm chi phí, `false` ở `prod` để mỗi AZ có 1 NAT Gateway và 1 route table riêng, loại bỏ Single Point of Failure).
+- **VPC Endpoints & Giám sát:** Bật sẵn Gateway Endpoints miễn phí cho S3 và DynamoDB; Interface Endpoints (`ecr.api`, `ecr.dkr`, `sts`, `secretsmanager`, `sqs`) bật qua biến `enable_interface_endpoints`. VPC Flow Logs ghi về CloudWatch Logs (14 ngày ở `dev`, 30 ngày ở `prod`).
+
+### 4.2. Tầng Bảo mật & Biên (`iac/02-security-edge`)
+- **Mã hóa KMS:** Tách 2 khóa KMS có xoay vòng tự động (`enable_key_rotation = true`): khóa `eks` cho envelope encryption Kubernetes Secrets và khóa `data` cho RDS, Valkey, DynamoDB, SQS, S3, ECR, Secrets Manager.
+- **AWS WAFv2:** Triển khai WebACL phạm vi `REGIONAL` gồm `AWSManagedRulesCommonRuleSet`, `AWSManagedRulesKnownBadInputsRuleSet` và rule giới hạn tốc độ (`RateLimitPerIP`, mặc định 2000 req/5 phút/IP).
+- **ACM & Route 53 (Tùy chọn):** Điều khiển qua biến `domain_name` và `route53_zone_name`. Khi để trống (chế độ lab), ALB chạy HTTP cổng 80 để kiểm thử; khi gắn tên miền thật, cấu hình tự động cấp chứng chỉ ACM xác thực DNS và bật HTTPS TLS 1.3 (`ELBSecurityPolicy-TLS13-1-2-2021-06`) kèm chuyển hướng 443.
+
+### 4.3. Tầng Dữ liệu & Nhắn tin (`iac/03-data`)
+- **RDS MySQL 8.0 (`catalog`) & RDS PostgreSQL 16 (`orders`):** Đặt tại Isolated Data Subnets, lưu trữ `gp3` mã hóa KMS, sao lưu tự động 7 ngày. Security Group chỉ mở cổng `3306` và `5432` từ dải Private App Subnets (`10.0.32.0/19`, `10.0.64.0/19`). Bật `multi_az = true` và `deletion_protection = true` ở `prod`.
+- **ElastiCache for Valkey 7.2 (`checkout`):** Bật mã hóa đường truyền (`transit_encryption_enabled = true`), mã hóa lưu trữ KMS và `auth_token` sinh ngẫu nhiên 32 ký tự lưu tại Secrets Manager. Ở `prod` chạy 2 node Multi-AZ (`automatic_failover_enabled = true`).
+- **DynamoDB (`carts`):** Chế độ `PAY_PER_REQUEST`, bật Point-in-Time Recovery (PITR) và mã hóa KMS, kèm chỉ mục `idx_global_customerId` theo đúng schema `v1.6.3`.
+
+### 4.4. Tầng Compute & EKS (`iac/04-eks`)
+- **Amazon EKS `1.36`:** Cấu hình `authentication_mode = "API"` (dùng **EKS Access Entries**, loại bỏ `aws-auth` ConfigMap), bật đủ 5 loại Control Plane Logs (`api`, `audit`, `authenticator`, `controllerManager`, `scheduler`) và mã hóa KMS cho Kubernetes Secrets. *(Lưu ý: cần kiểm tra phiên bản Standard Support thực tế tại `ap-southeast-1` bằng `aws eks describe-cluster-versions` trước khi chạy `terraform apply`.)*
+- **Core Add-ons:** `vpc-cni` (bật `ENABLE_PREFIX_DELEGATION = "true"` và `enableNetworkPolicy = "true"`), `coredns` (2 replicas phân tán 2 AZ), `kube-proxy`, `aws-ebs-csi-driver` (`gp3` làm StorageClass mặc định ở layer 05), `eks-pod-identity-agent`.
+- **EKS Pod Identity:** Ánh xạ IAM Role trực tiếp cho 7 ServiceAccount (`ebs-csi-controller-sa`, `carts`, `orders`, `external-secrets`, `aws-load-balancer-controller`, `karpenter`, `loki`).
+- **Node Groups:** System Managed Node Group gồm 2 node On-Demand trải đều 2 AZ với taint `CriticalAddonsOnly=true:NoSchedule` để cô lập add-on hệ thống; workload ứng dụng chạy trên node do Karpenter cấp phát (`EC2NodeClass` AL2023, `NodePool` ưu tiên ARM64 Graviton `c7g`/`m7g`/`t4g` kết hợp Spot và On-Demand).
+
+### 4.5. Tầng GitOps, Bảo mật Workload & Observability (`iac/05-platform-addons` & `gitops/`)
+- **ArgoCD App-of-Apps:** Layer `05-platform-addons` cài đặt ArgoCD (chạy trên System Node Group) và tạo Root Application `platform-bootstrap` trỏ về `gitops/bootstrap`, đồng bộ theo thứ tự `sync-wave` (`1`: LBC, ESO, Karpenter → `2`: Infrastructure configs & Observability → `3`: Ứng dụng `retail-store`).
+- **Bảo mật & Chống chịu trên Namespace `retail-store`:**
+  - Gắn nhãn Pod Security Admission `pod-security.kubernetes.io/enforce: restricted` (`runAsNonRoot`, `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`, `seccompProfile: RuntimeDefault`).
+  - Mỗi microservice đều có `HPA` (`minReplicas: 2`, `maxReplicas: 6`, ngưỡng CPU 70%), `PDB` (`minAvailable: 1`), `topologySpreadConstraints` theo `topology.kubernetes.io/zone` (`maxSkew: 1`, `whenUnsatisfiable: ScheduleAnyway` để đảm bảo phân tán đều 2 AZ nhưng không kẹt lịch khi 1 AZ bị drain), `startupProbe`/`readinessProbe`/`livenessProbe`, và `NetworkPolicy` theo mô hình `default-deny-all` kết hợp allowlist tối thiểu.
+- **Observability & CI/CD:** Cấu hình `kube-prometheus-stack` (Prometheus + Grafana lưu trên EBS `gp3`), `Loki` lưu trữ S3 qua Pod Identity, `OpenTelemetry Collector`, và GitHub Actions (`.github/workflows/ci.yml`) tích hợp AWS IAM OIDC (không dùng static AWS access key).
+- **AIOps Guardian (Tùy chọn):** Đặt tại `gitops/optional/aiops-guardian/`, không kích hoạt mặc định trong `gitops/bootstrap/kustomization.yaml`, lấy API key Gemini và Telegram token qua `ExternalSecret`.
+
+---
+
+## 5. Bảng kiểm chuẩn trạng thái thực tế
+
+Toàn bộ kết quả kiểm tra tĩnh dưới đây được trích xuất trực tiếp từ file log thực tế tại [`docs/evidence/static-validation.log`](docs/evidence/static-validation.log):
+
+| Thành phần | Đã kiểm tra tĩnh | Đã deploy AWS | Đã verify runtime | Bằng chứng |
+| :--- | :--- | :--- | :--- | :--- |
+| `iac/00-bootstrap` | Đạt (`fmt` + `validate`) | Chưa (`chưa chạy apply`) | Chưa | `docs/evidence/static-validation.log` |
+| `iac/01-network` | Đạt (`fmt` + `validate`) | Chưa (`chưa chạy apply`) | Chưa | `docs/evidence/static-validation.log` |
+| `iac/02-security-edge` | Đạt (`fmt` + `validate`) | Chưa (`chưa chạy apply`) | Chưa | `docs/evidence/static-validation.log` |
+| `iac/03-data` | Đạt (`fmt` + `validate`) | Chưa (`chưa chạy apply`) | Chưa | `docs/evidence/static-validation.log` |
+| `iac/04-eks` | Đạt (`fmt` + `validate`) | Chưa (`chưa chạy apply`) | Chưa | `docs/evidence/static-validation.log` |
+| `iac/05-platform-addons` | Đạt (`fmt` + `validate`) | Chưa (`chưa chạy apply`) | Chưa | `docs/evidence/static-validation.log` |
+| `gitops/bootstrap` | Đạt (`kubectl kustomize`: 219 dòng) | Chưa | Chưa | `docs/evidence/static-validation.log` |
+| `gitops/infrastructure` | Đạt (`kubectl kustomize`: 87 dòng) | Chưa | Chưa | `docs/evidence/static-validation.log` |
+| `gitops/apps/retail-store` | Đạt (`kubectl kustomize`: 1051 dòng) | Chưa | Chưa | `docs/evidence/static-validation.log` |
+| `gitops/optional/aiops-guardian` | Đạt (`kubectl kustomize`: 88 dòng) | Chưa (mặc định tắt) | Chưa | `docs/evidence/static-validation.log` |
+| `scripts/*.sh` (4 script) | Đạt (`bash -n` toàn bộ) | Không áp dụng | Chưa (chờ cluster thật) | `scripts/00-preflight-check.sh` |
+| `kubeconform` & `trivy` | Bỏ qua (chưa cài trên máy) | Không áp dụng | Không áp dụng | `docs/evidence/static-validation.log` |
+
+---
+
+## 6. Kịch bản kiểm thử HA & Bảo mật (sau khi deploy)
+
+Sau khi triển khai hạ tầng lên AWS và đồng bộ ArgoCD, thực thi bộ kiểm thử tự động:
+
+```bash
+export ENV=prod
+export AWS_REGION=ap-southeast-1
+export ALB_URL="http://$(kubectl get ingress retail-store-ui -n retail-store -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')"
+./scripts/02-ha-test-suite.sh
+```
+
+Khung ghi nhận số đo thực tế khi nghiệm thu:
+
+| Kịch bản kiểm thử | Mục tiêu kỳ vọng | Kết quả đo thực tế (RTO / HTTP / Trạng thái) |
+| :--- | :--- | :--- |
+| 1. Pod Security Admission (`restricted`) | Pod `privileged: true` bị từ chối tạo mới | *[Điền sau khi chạy `02-ha-test-suite.sh`]* |
+| 2. Drain toàn bộ node tại `ap-southeast-1a` | Pod tự động chuyển sang `ap-southeast-1b` / Karpenter cấp node mới, dịch vụ không gián đoạn | *[Điền thời gian phục hồi (giây) & tỷ lệ HTTP 200]* |
+| 3. RDS Multi-AZ Failover (`catalog` & `orders`) | Chuyển sang standby ở AZ còn lại và tự phục hồi kết nối | *[Điền thời gian RTO & trạng thái DB]* |
+| 4. ElastiCache Valkey Failover (`checkout`) | Tự động bầu Primary mới (`automatic_failover_enabled = true`) | *[Điền thời gian failover & trạng thái kết nối]* |
+| 5. AWS WAFv2 SQLi / XSS Probe | Trả về mã HTTP `403 Forbidden` | *[Điền mã HTTP trả về thực tế]* |
+
+---
+
+## 7. Ước tính chi phí (`dev` vs `prod`) và Teardown an toàn
+
+### 7.1. Bảng ước tính chi phí tham khảo tại `ap-southeast-1`
+
+> *Lưu ý: Các con số dưới đây là ước tính tham khảo theo bảng giá công bố khu vực Singapore (`ap-southeast-1`) cho 1 tháng chạy liên tục (730 giờ), chưa bao gồm lưu lượng truyền tải dữ liệu ra ngoài (Data Transfer Out) biến động theo tải thực tế.*
+
+| Thành phần | Chế độ `dev.tfvars` (Tiết kiệm) | Ước tính `dev` (/tháng) | Chế độ `prod.tfvars` (2-AZ HA) | Ước tính `prod` (/tháng) |
+| :--- | :--- | :--- | :--- | :--- |
+| EKS Control Plane | 1 cluster | ~\$73 | 1 cluster | ~\$73 |
+| NAT Gateway | 1 NAT GW | ~\$43 | 2 NAT GW (2 AZ) | ~\$86 |
+| VPC Interface Endpoints | Tắt (`false`) | \$0 | 5 endpoints x 2 AZ | ~\$73 |
+| System Node Group | 2 x `t3.medium` On-Demand | ~\$68 | 2 x `t3.medium` On-Demand | ~\$68 |
+| App Compute (Karpenter) | 1–2 x `t4g.medium` Spot | ~\$15–\$25 | 2–4 x `c7g`/`m7g` Spot/OD | ~\$60–\$120 |
+| RDS MySQL + PostgreSQL | 2 x `db.t4g.micro` Single-AZ | ~\$28 | 2 x `db.t4g.small` Multi-AZ | ~\$110 |
+| ElastiCache Valkey | 1 x `cache.t4g.micro` | ~\$13 | 2 x `cache.t4g.small` Multi-AZ | ~\$52 |
+| ALB + WAFv2 + S3 + SQS + DynamoDB | Lưu lượng lab thấp | ~\$25–\$35 | Lưu lượng chuẩn | ~\$35–\$55 |
+| **Tổng ước tính** | | **~\$265 – \$285 / tháng** | | **~\$557 – \$637 / tháng** |
+
+*(Khuyến nghị: khi thử nghiệm đồ án, triển khai `dev.tfvars` theo phiên và chạy teardown ngay sau khi thu thập xong kết quả kiểm thử để tối ưu chi phí theo giờ.)*
+
+### 7.2. Hướng dẫn hủy hạ tầng an toàn (Teardown)
+
+Để tránh lỗi kẹt Security Group / ENI do ALB hoặc node Karpenter chưa được giải phóng trước khi Terraform xóa VPC, luôn sử dụng script `scripts/99-safe-destroy.sh` theo đúng thứ tự:
+
+1. Xóa `Ingress` trong namespace `retail-store` và chờ AWS Load Balancer Controller gỡ ALB.
+2. Xóa `NodePool` và `EC2NodeClass` của Karpenter để thu hồi toàn bộ EC2 worker node.
+3. Chạy `terraform destroy` ngược từ `05-platform-addons` → `04-eks` → `03-data` → `02-security-edge` → `01-network`.
+
+---
+
+## 8. Nhật ký lỗi đã gặp và cách xử lý trong quá trình rebuild
+
+| STT | Vấn đề phát hiện | Cách xử lý đã thực hiện |
+| :--- | :--- | :--- |
+| 1 | `scripts/00-preflight-check.sh` phát hiện file `.env` từ bản cũ đang bị theo dõi trong Git index | Chạy `git rm --cached .env` để gỡ khỏi Git index mà vẫn giữ nguyên file trên đĩa, đồng thời bổ sung `.env*`, `*.tfstate*`, `*.pem`, `*.key` vào `.gitignore`. |
+| 2 | Cần xác minh chính xác biến môi trường và schema của `retail-store-sample-app` (`v1.6.3`) | Clone trực tiếp tag `v1.6.3` từ repo gốc; xác nhận `carts` DynamoDB yêu cầu thêm GSI `idx_global_customerId`, `catalog` dùng `RETAIL_CATALOG_PERSISTENCE_USER` trong khi `orders` dùng `RETAIL_ORDERS_PERSISTENCE_USERNAME`, và `orders` hỗ trợ `RETAIL_ORDERS_MESSAGING_PROVIDER=sqs`. |
+| 3 | Chạy `terraform init` song song nhiều layer trên Windows gây tranh chấp thư mục `TF_PLUGIN_CACHE_DIR` | Khởi tạo tuần tự từng layer hoặc chỉ định `-plugin-dir` cục bộ khi validate tĩnh; toàn bộ 6 layer đã vượt qua `terraform validate` sạch lỗi. |

@@ -1,0 +1,53 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ui-config
+  namespace: retail-store
+data:
+  RETAIL_UI_ENDPOINTS_CATALOG: "http://catalog:80"
+  RETAIL_UI_ENDPOINTS_CARTS: "http://carts:80"
+  RETAIL_UI_ENDPOINTS_CHECKOUT: "http://checkout:80"
+  RETAIL_UI_ENDPOINTS_ORDERS: "http://orders:80"
+  RETAIL_UI_SEARCH_ENABLED: "false"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: catalog-config
+  namespace: retail-store
+data:
+  RETAIL_CATALOG_PERSISTENCE_PROVIDER: "mysql"
+  RETAIL_CATALOG_PERSISTENCE_DB_NAME: "catalog"
+  RETAIL_CATALOG_SEARCH_ENABLED: "false"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: carts-config
+  namespace: retail-store
+data:
+  AWS_REGION: "us-east-1"
+  RETAIL_CART_PERSISTENCE_PROVIDER: "dynamodb"
+  RETAIL_CART_PERSISTENCE_DYNAMODB_TABLE_NAME: "retail-store-dev-carts"
+  RETAIL_CART_PERSISTENCE_DYNAMODB_CREATE_TABLE: "false"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: checkout-config
+  namespace: retail-store
+data:
+  RETAIL_CHECKOUT_PERSISTENCE_PROVIDER: "redis"
+  RETAIL_CHECKOUT_ENDPOINTS_ORDERS: "http://orders:80"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: orders-config
+  namespace: retail-store
+data:
+  AWS_REGION: "us-east-1"
+  RETAIL_ORDERS_PERSISTENCE_PROVIDER: "postgres"
+  RETAIL_ORDERS_PERSISTENCE_NAME: "orders"
+  RETAIL_ORDERS_MESSAGING_PROVIDER: "sqs"
+  RETAIL_ORDERS_MESSAGING_SQS_TOPIC: "retail-store-dev-orders-queue"

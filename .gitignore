@@ -1,17 +1,38 @@
-.*.swp
+# OS & Editor
 .DS_Store
+Thumbs.db
+.*.swp
+*.swo
+*~
+
+# Legacy backup (contains old state/configs)
+_legacy_backup/
+
+# Secrets & Environment files
+.env
+.env.*
 *-private.*
-vendor/
-Gopkg.lock
+aiops-private.env
+*.pem
+*.key
+*.crt
+
+# Terraform
+**/.terraform/*
 .terraform/
 *.tfstate
 *.tfstate.*
-.terraform.lock.hcl
-
-.terraform/
-*.tfstate
-*.tfstate.*
-.terraform.lock.hcl
-
 *.tfplan
 tfplan
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+*.tfvars.local
+*secret*.tfvars
+
+# Temporary / Vendor
+vendor/
+tmp/

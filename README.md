@@ -1,59 +1,82 @@
-# Nền Tảng Vận Hành Microservices Chuẩn AWS EKS (AWS Retail Store Sample App)
+# Nền tảng Vận hành Microservices trên AWS EKS (2-AZ HA Production)
 
-> **Học phần:** NT114.R11 - Đồ án chuyên ngành (HK1, Năm học 2026–2027)  
-> **Đề tài:** Nghiên cứu và xây dựng nền tảng vận hành ứng dụng microservices trên Kubernetes *(Building a Platform for Deploying and Operating Microservices on Kubernetes)*  
-> **Giảng viên hướng dẫn:** ThS. Văn Thiên Luân  
-> **Sinh viên thực hiện:** Đào Đức Thịnh (`23521495` — Chủ nhiệm đề tài), Nguyễn Bá Thiện (`23521480`)  
-> **Ứng dụng thực nghiệm (Upstream AWS Containers):** [aws-containers/retail-store-sample-app](https://github.com/aws-containers/retail-store-sample-app) *(v1.6.3)*  
-> **Repository:** [DucThinhIsMeX/plane-k8s-microservices-platform](https://github.com/DucThinhIsMeX/plane-k8s-microservices-platform) *(bản cũ: `archive/plane`, `archive/online-boutique`)*
+Dự án thuộc học phần **NT114.R11 - Đồ án chuyên ngành (HK1, 2026-2027)** — Trường Đại học Công nghệ Thông tin (UIT).
+Ứng dụng mẫu: `aws-containers/retail-store-sample-app` (`v1.6.3`), triển khai theo mô hình AWS Cloud-Native 2-AZ High Availability trên vùng `ap-southeast-1`.
 
----
+## Cấu trúc thư mục
 
-## 1. Kiến trúc Microservices & Database-per-Service
+- `iac/00-bootstrap` → `iac/05-platform-addons`: Hạ tầng Terraform phân tầng 6 lớp (tách riêng biến `iac/envs/dev.tfvars` và `iac/envs/prod.tfvars`).
+- `gitops/bootstrap`: ArgoCD App-of-Apps quản lý add-ons và ứng dụng.
+- `gitops/infrastructure`: Karpenter (`NodePool` ưu tiên ARM64 Graviton + Spot/On-Demand), `ClusterSecretStore` (ESO), cấu hình Loki S3 & OpenTelemetry Collector.
+- `gitops/apps/retail-store`: Manifests Kustomize cho 5 microservices (`ui`, `catalog`, `carts`, `checkout`, `orders`) tích hợp Managed Services (`RDS MySQL`, `RDS PostgreSQL`, `SQS + DLQ`, `ElastiCache Valkey`, `DynamoDB`), `HPA`, `PDB`, `TopologySpreadConstraints`, `NetworkPolicy`, và Pod Security `restricted`.
+- `gitops/optional/aiops-guardian`: Module AIOps tùy chọn (tách rời core HA, mặc định tắt).
+- `scripts/`: Bộ script kiểm tra tiền điều kiện, validate tĩnh, kiểm thử HA/Security và teardown an toàn.
 
-Hệ thống thương mại điện tử **AWS Retail Store (`v1.6.3`)** tách bạch **5 microservices ứng dụng** đi kèm **5 cơ sở dữ liệu / message broker độc lập** (mỗi service sở hữu một datastore riêng biệt):
+## Yêu cầu công cụ
 
-| Service | Ngôn ngữ | Datastore / Broker sở hữu riêng | Metrics & Giao tiếp |
-| :--- | :--- | :--- | :--- |
-| **`ui`** | Java (Spring Boot) | Không giữ DB riêng | HTTP `:8080`, `/actuator/prometheus`, gọi `catalog`, `carts`, `checkout`, `orders` |
-| **`catalog`** | Go | **`catalog-mysql`** (MySQL 8.0 + EBS `2Gi`) | HTTP `:8080`, `/metrics` |
-| **`carts`** | Java (Spring Boot) | **`carts-dynamodb`** (DynamoDB Local `:8000`) | HTTP `:8080`, `/actuator/prometheus` |
-| **`orders`** | Java (Spring Boot) | **`orders-postgresql`** (PostgreSQL 16 + EBS `2Gi`) & **`orders-rabbitmq`** (RabbitMQ `:5672` + EBS `2Gi`) | HTTP `:8080`, `/actuator/prometheus`, Event-driven |
-| **`checkout`** | Node.js | **`checkout-redis`** (Redis 6 `:6379`) | HTTP `:8080`, `/metrics`, gọi `http://orders:80` |
+- `terraform >= 1.10.0` (hỗ trợ native S3 state locking `use_lockfile = true`)
+- `aws` CLI v2 (đã cấu hình credentials/SSO)
+- `kubectl` (kèm Kustomize tích hợp)
+- `helm` v3
+- Tùy chọn: `trivy`, `kubeconform`, `jq`
 
----
+## Kiểm tra tĩnh (trước khi deploy)
 
-## 2. Hạ tầng AWS, GitOps & Observability
+```bash
+./scripts/00-preflight-check.sh
+./scripts/01-validate-all.sh
+```
 
-- **IaC (`IAC/infra/envs/dev`):** Terraform thuần dịch vụ AWS Managed (không tạo EC2 riêng lẻ): VPC Multi-AZ (`us-east-1a`, `us-east-1b`), **AWS Managed NAT Gateway**, cụm **Amazon EKS `retail-dev-eks` (`v1.35`, `4 x t3.medium`, IMDSv2 `HopLimit=2`)**, và **10 kho Amazon ECR Private**.
-- **Kubernetes & GitOps (`k8s/`):** Kustomize `base` + `overlays/aws-eks`, ArgoCD `Sync-Wave 0 → 4` (`selfHeal: true`), AWS EBS CSI (`ebs-gp3` cho MySQL, PostgreSQL, RabbitMQ), NGINX Ingress (AWS NLB), `cert-manager` (HTTPS Let's Encrypt qua `sslip.io`).
-- **Bảo mật & Chịu tải (`k8s/base/04-resilience/`):**
-  - **11 Zero-Trust `NetworkPolicy`** (`deny-all` mặc định + cô lập Database-per-Service: ví dụ chỉ `catalog` gọi được `catalog-mysql:3306`, chỉ `carts` gọi được `carts-dynamodb:8000`, chỉ `orders` gọi được PostgreSQL/RabbitMQ, chỉ `checkout` gọi được `checkout-redis:6379`).
-  - **HPA (`autoscaling/v2`)** cho `ui`, `catalog`, `carts`, `orders`, `checkout` và **PDB (`minAvailable: 1`)** cho `ui`, `catalog`.
-- **PLG + ServiceMonitors + AIOps Guardian (`k8s/addons/`):** Prometheus (`retail-servicemonitors.yaml` thu thập `/actuator/prometheus` & `/metrics` trực tiếp từ 5 services) + Alertmanager + Loki + Promtail + Grafana Custom Dashboard + **AIOps Guardian** (Python 3.12 + Gemini AI + Telegram Bot).
+Log kết quả kiểm tra tĩnh được lưu tại `docs/evidence/static-validation.log`.
 
----
+## Hướng dẫn triển khai (Dev hoặc Prod)
 
-## 3. Quy trình triển khai nhanh
+> Thay `ENV=dev` bằng `ENV=prod` khi triển khai môi trường 2-AZ High Availability đầy đủ.
 
-```powershell
-# 1. Cấp phát hạ tầng AWS
-terraform -chdir="IAC\infra\envs\dev" init
-terraform -chdir="IAC\infra\envs\dev" apply -auto-approve
+```bash
+export AWS_REGION=ap-southeast-1
+export ENV=dev
 
-# 2. Đồng bộ 10 Docker images (v1.6.3) sang Amazon ECR
-.\scripts\sync-ecr-images.ps1
+# 1. Layer 00: Tạo S3 bucket remote state
+terraform -chdir=iac/00-bootstrap init
+terraform -chdir=iac/00-bootstrap apply -var="environment=${ENV}"
+export STATE_BUCKET=$(terraform -chdir=iac/00-bootstrap output -raw state_bucket_name)
 
-# 3. Cài EKS Add-ons, NGINX NLB, HTTPS, ArgoCD, PLG & AIOps
-.\scripts\setup-eks-addons.ps1 -UpdateSslipDomain -GeminiApiKey "<KEY>" -TelegramBotToken "<TOKEN>" -TelegramChatId "<ID>"
+# 2. Layers 01 -> 04: Network, Security/Edge, Data/Messaging, EKS
+for layer in 01-network 02-security-edge 03-data 04-eks; do
+  terraform -chdir="iac/${layer}" init \
+    -backend-config="bucket=${STATE_BUCKET}" \
+    -backend-config="key=${ENV}/${layer}/terraform.tfstate" \
+    -backend-config="region=${AWS_REGION}"
+  terraform -chdir="iac/${layer}" apply \
+    -var-file="../envs/${ENV}.tfvars" \
+    -var="state_bucket=${STATE_BUCKET}"
+done
 
-# 4. Cập nhật tên miền sslip.io mới lên GitHub để ArgoCD đồng bộ
-git add k8s/overlays/aws-eks/ingress-tls-patch.yaml k8s/addons/aiops-ingress.yaml
-git commit -m "chore(gitops): update sslip.io domain"
-git push origin main
+# 3. Cập nhật kubeconfig
+aws eks update-kubeconfig --region "${AWS_REGION}" --name "retail-store-${ENV}-eks"
 
-# 5. Dọn sạch tài nguyên AWS sau khi demo
-.\scripts\cleanup-eks.ps1 -Force
-aws eks delete-addon --cluster-name retail-dev-eks --addon-name aws-ebs-csi-driver --region us-east-1
-terraform -chdir="IAC\infra\envs\dev" destroy -auto-approve
+# 4. Layer 05: Bootstrap ArgoCD & App-of-Apps
+terraform -chdir=iac/05-platform-addons init \
+  -backend-config="bucket=${STATE_BUCKET}" \
+  -backend-config="key=${ENV}/05-platform-addons/terraform.tfstate" \
+  -backend-config="region=${AWS_REGION}"
+terraform -chdir=iac/05-platform-addons apply \
+  -var-file="../envs/${ENV}.tfvars" \
+  -var="state_bucket=${STATE_BUCKET}"
+```
+
+## Kiểm thử HA & Bảo mật (sau khi deploy)
+
+```bash
+export ALB_URL="http://$(kubectl get ingress retail-store-ui -n retail-store -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')"
+./scripts/02-ha-test-suite.sh
+```
+
+## Hủy hạ tầng an toàn (Teardown)
+
+```bash
+export ENV=dev
+export STATE_BUCKET="retail-store-${ENV}-tfstate-<ACCOUNT_ID>"
+./scripts/99-safe-destroy.sh
 ```

@@ -1,0 +1,24 @@
+AWS Academy Learner Lab End-to-End Deployment Evidence (us-east-1)
+Timestamp: 2026-12-19T18:35:50Z
+Account: 302913438297 (voclabs / LabRole)
+State Bucket: retail-store-dev-tfstate-302913438297
+
+Layers Applied:
+- 00-bootstrap: S3 bucket retail-store-dev-tfstate-302913438297 + KMS key
+- 01-network: 24 resources (vpc-0553429dc0f69a392, 6 subnets across us-east-1a/1b, 1 NAT GW, S3 & DynamoDB Gateway Endpoints, VPC Flow Logs)
+- 02-security-edge: 5 resources (KMS eks/data keys, AWS WAFv2 WebACL)
+- 03-data:
+  - catalog_db_endpoint: retail-store-dev-catalog-mysql.c6mmxnutdkup.us-east-1.rds.amazonaws.com:3306
+  - orders_db_endpoint: retail-store-dev-orders-pg.c6mmxnutdkup.us-east-1.rds.amazonaws.com:5432
+  - valkey_primary_endpoint: master.retail-store-dev-checkout-valkey.rlephl.use1.cache.amazonaws.com
+  - dynamodb_carts_table_name: retail-store-dev-carts
+  - orders_sqs_queue_url: https://sqs.us-east-1.amazonaws.com/302913438297/retail-store-dev-orders-queue
+  - Secrets Manager secrets populated for catalog/db, orders/db, checkout/valkey
+- 04-eks:
+  - cluster_name: retail-store-dev-eks (v1.36.7-eks-609cc31)
+  - System Managed Node Group: 2 Ready nodes (ip-10-0-60-6.ec2.internal, ip-10-0-65-17.ec2.internal)
+  - Core Add-ons: vpc-cni (2/2), coredns (1/1 x2), kube-proxy (1/1 x2), eks-pod-identity-agent (1/1 x2), aws-ebs-csi-driver (controller 6/6 x2, node 3/3 x2)
+- 05-platform-addons:
+  - StorageClass gp3 (default)
+  - ArgoCD: 7/7 pods Running in argocd namespace
+  - Root Application: platform-bootstrap created (Healthy, waiting for git push to main)

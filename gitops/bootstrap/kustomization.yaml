@@ -1,0 +1,12 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - app-lbc.yaml
+  - app-eso.yaml
+  - app-karpenter.yaml
+  - app-infrastructure-configs.yaml
+  - app-observability.yaml
+  - app-retail-store.yaml
+  # Optional AIOps Guardian (disabled by default):
+  # - ../optional/aiops-guardian/argocd-app.yaml

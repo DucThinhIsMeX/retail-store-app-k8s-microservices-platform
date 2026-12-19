@@ -1,0 +1,12 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - 00-namespace.yaml
+  - 01-external-secrets.yaml
+  - 02-configmaps.yaml
+  - 03-services.yaml
+  - 04-deployments.yaml
+  - 05-resilience.yaml
+  - 06-network-policies.yaml
+  - 07-ingress.yaml
