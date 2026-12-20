@@ -499,7 +499,7 @@ flowchart LR
 
 ### 4.6. CI/CD, Observability (PLG) và Tự động hóa vận hành
 
-Quy trình kiểm tra liên tục khai báo tại [`.github/workflows/ci.yml`](.github/workflows/ci.yml) chạy tự động trên mỗi lần `push` hoặc `pull_request` vào nhánh `main` (chỉ yêu cầu quyền tối thiểu `contents: read`, bỏ qua các thay đổi thuần tài liệu `**/*.md` và bật `concurrency` hủy phiên cũ khi có commit mới). Pipeline kết hợp `terraform fmt/validate` cả 6 lớp (với `.terraform.lock.hcl` khóa đa nền tảng `linux_amd64` + `windows_amd64`), `kubectl kustomize` + `kubeconform` (`v0.6.7`, `-strict`) cho `gitops/bootstrap`, `gitops/infrastructure`, `gitops/apps/retail-store`, `helm template` kiểm chứng lược đồ trực tiếp từ `valuesObject` trong `app-loki.yaml`, `app-alloy.yaml` và `app-cluster-autoscaler.yaml`, `trivy config` (`aquasecurity/trivy-action@v0.35.0`, `--severity HIGH,CRITICAL --exit-code 1` kèm `.trivyignore` ghi rõ ngoại lệ `AWS-0040`/`AWS-0041` trên EKS Public API endpoint) cùng `bash -n` và `shellcheck -S warning` cho `scripts/*.sh`.
+Quy trình kiểm tra liên tục khai báo tại [`.github/workflows/ci.yml`](.github/workflows/ci.yml) chạy tự động trên mỗi lần `push` hoặc `pull_request` vào nhánh `main` (chỉ yêu cầu quyền tối thiểu `contents: read`, bỏ qua các thay đổi thuần tài liệu `**/*.md` và bật `concurrency` hủy phiên cũ khi có commit mới). Pipeline kết hợp `terraform fmt/validate` cả 6 lớp (với `.terraform.lock.hcl` khóa đa nền tảng `linux_amd64` + `windows_amd64`), `kubectl kustomize` + `kubeconform` (`v0.6.7`, `-strict`) cho `gitops/bootstrap`, `gitops/infrastructure`, `gitops/apps/retail-store`, `helm template` kiểm chứng lược đồ trực tiếp từ `valuesObject` trong `app-loki.yaml`, `app-alloy.yaml` và `app-cluster-autoscaler.yaml`, cùng `trivy config` (`aquasecurity/trivy-action@v0.35.0`, `--severity HIGH,CRITICAL --exit-code 1` kèm `.trivyignore` ghi rõ ngoại lệ `AWS-0040`/`AWS-0041` trên EKS Public API endpoint).
 
 ```mermaid
 flowchart LR
@@ -507,7 +507,7 @@ flowchart LR
     classDef cd fill:#ffffff,stroke:#333333,color:#111111;
 
     Dev["Kỹ sư Push / PR -> GitHub main<br/>(paths-ignore: **/*.md | concurrency)"] --> J1["Job: terraform-validate<br/>TF 1.16.4: fmt -check -recursive<br/>init -backend=false + validate (6 layers)"]
-    Dev --> J2["Job: gitops-and-security-validate<br/>kustomize + kubeconform v0.6.7 -strict<br/>helm template (Loki/Alloy/CA) + trivy + shellcheck"]
+    Dev --> J2["Job: gitops-and-security-validate<br/>kustomize + kubeconform v0.6.7 -strict<br/>helm template (Loki/Alloy/CA) + trivy"]
 
     J1 & J2 --> Repo["GitHub Repository (main)<br/>Single Source of Truth"]
     Repo -->|"Poll / Refresh"| Argo["ArgoCD Controller<br/>automated: prune=true, selfHeal=true"]
@@ -558,7 +558,7 @@ flowchart LR
 
 ### 5.1. Phân tích chi phí vận hành (FinOps `prod.tfvars` tại `us-east-1`)
 
-Các con số dưới đây là **ước tính tham khảo** cho 730 giờ chạy liên tục mỗi tháng dựa trên đơn giá AWS tại vùng `us-east-1` (`prod.tfvars`), chưa tính biến động Data Transfer Out theo tải thực tế. Khi triển khai theo phiên ngắn và hủy hạ tầng theo thứ tự chuẩn qua `scripts/99-safe-destroy.sh` (xóa Ingress, gỡ PVC `monitoring`, làm rỗng S3 bucket Loki trước khi chạy `terraform destroy` ngược `05` → `01`), chi phí thực tế chỉ tính theo số giờ vận hành (~**\$0.85 – \$1.00/giờ** ở mức cơ sở `6` node).
+Các con số dưới đây là **ước tính tham khảo** cho 730 giờ chạy liên tục mỗi tháng dựa trên đơn giá AWS tại vùng `us-east-1` (`prod.tfvars`), chưa tính biến động Data Transfer Out theo tải thực tế. Khi triển khai theo phiên ngắn và hủy hạ tầng theo thứ tự chuẩn (xóa Ingress, gỡ PVC `monitoring`, làm rỗng S3 bucket Loki trước khi chạy `terraform destroy` ngược `05` → `01`), chi phí thực tế chỉ tính theo số giờ vận hành (~**\$0.85 – \$1.00/giờ** ở mức cơ sở `6` node).
 
 | Thành phần hạ tầng | Thông số cấu hình (`us-east-1`, `prod.tfvars`) | Ước tính 24/7 (/tháng) |
 | :--- | :--- | :--- |
@@ -595,7 +595,7 @@ Bảng dưới đây tổng hợp các điểm kỹ thuật quan trọng cần l
 - **Mục tiêu 1 (IaC Production 2-AZ đồng nhất):** Hoàn thành 6 lớp Terraform chuẩn hóa qua `iac/envs/prod.tfvars` (`us-east-1`, hỗ trợ chuyển `ap-southeast-1`), dùng placeholder cho tài nguyên phụ thuộc từng lần deploy (VPC ID, ACM/WAF ARN, Account ID) và khóa `.terraform.lock.hcl` đa nền tảng cho CI.
 - **Mục tiêu 2 (Ứng dụng phi trạng thái & bảo mật đa tầng):** Đóng gói trọn bộ **5/5 microservices** `retail-store-sample-app` (`v1.6.3`) với `HPA` (`min: 2, max: 6` cho cả 5 service), `PDB` (`minAvailable: 1`), `TopologySpread`, `PSS restricted`, `NetworkPolicy`, HTTPS TLS 1.3 (ACM + ClouDNS CNAME) và AWS WAFv2 (`Common`, `KnownBadInputs`, `SQLi`, `RateLimit 2000`).
 - **Mục tiêu 3 (GitOps & PLG Observability):** Thiết lập ArgoCD App-of-Apps điều phối `aws-load-balancer-controller` (`1.11.0`), `external-secrets` (`0.12.1`), `metrics-server` (`3.12.2`), `cluster-autoscaler` (`9.61.0` / `v1.36.2`) trên cụm tách AZ `app-a`/`app-b` (`NodeConfig maxPods: 110`), cùng stack PLG (`kube-prometheus-stack 67.4.0` + `grafana-community/loki 22.6.0` S3 + `grafana/alloy 1.17.0`).
-- **Mục tiêu 4 (Tách dữ liệu Managed & Vận hành sạch):** Thiết kế đồng bộ 5 AWS Managed Services (`RDS MySQL 8.0` & `PostgreSQL 16` Multi-AZ, `ElastiCache Valkey 7.2` 2-AZ TLS, `DynamoDB PAY_PER_REQUEST`, `SQS + DLQ`) kết hợp pipeline CI tự động và script dọn dẹp hạ tầng `scripts/99-safe-destroy.sh`.
+- **Mục tiêu 4 (Tách dữ liệu Managed & Vận hành sạch):** Thiết kế đồng bộ 5 AWS Managed Services (`RDS MySQL 8.0` & `PostgreSQL 16` Multi-AZ, `ElastiCache Valkey 7.2` 2-AZ TLS, `DynamoDB PAY_PER_REQUEST`, `SQS + DLQ`) kết hợp pipeline CI tự động kiểm tra IaC/GitOps và quy trình dọn dẹp hạ tầng theo thứ tự chuẩn.
 
 ### 6.2. Hạn chế và đánh đổi kiến trúc hiện tại
 1. **Phụ thuộc vùng lưu trữ EBS đơn AZ của Prometheus & Grafana:** Khác với 5 microservices hoàn toàn phi trạng thái (`0 PVC`), Prometheus (`20Gi`) và Grafana (`5Gi`) sử dụng PVC `gp3` gắn cục bộ theo 1 AZ (`WaitForFirstConsumer`), khiến việc cô lập AZ chứa PVC này làm pod giám sát tạm gián đoạn cho đến khi node trong AZ đó khôi phục.
@@ -625,7 +625,7 @@ Bảng dưới đây tổng hợp các điểm kỹ thuật quan trọng cần l
 
 ```text
 .
-├── .github/workflows/ci.yml        # CI kiểm tra Terraform, kubeconform, Helm Loki/Alloy, Trivy, bash -n
+├── .github/workflows/ci.yml        # CI kiểm tra Terraform, kubeconform, Helm Loki/Alloy/CA, Trivy
 ├── .trivyignore                    # Ghi rõ lý do từng mã ngoại lệ (AWS-0040, AWS-0041)
 ├── iac/
 │   ├── 00-bootstrap/               # S3 remote state bucket + KMS
@@ -639,7 +639,6 @@ Bảng dưới đây tổng hợp các điểm kỹ thuật quan trọng cần l
 │   ├── bootstrap/                  # ArgoCD Applications theo sync-wave (1..3, gồm cluster-autoscaler, app-loki, app-alloy)
 │   ├── infrastructure/             # ClusterSecretStore (ESO) & cấu hình hạ tầng cụm
 │   └── apps/retail-store/          # 5 microservices v1.6.3, ESO, HPA (5/5), PDB, NetworkPolicy, Ingress TLS 1.3
-├── scripts/                        # 00-preflight-check.sh, 01-validate-all.sh, 02-ha-test-suite.sh, 03-print-dns-records.sh, 99-safe-destroy.sh
 ├── .gitignore                      # Loại trừ .env*, *.tfstate*, *.pem, *.key và log nhạy cảm
 ├── README.md
 └── BAO_CAO_TONG_KET_TRIEN_KHAI_AWS_EKS.md

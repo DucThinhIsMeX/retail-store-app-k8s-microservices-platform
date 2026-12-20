@@ -40,7 +40,7 @@ jobs:
           done
 
   gitops-and-security-validate:
-    name: Kustomize, kubeconform, Trivy & Shell Check
+    name: Kustomize, kubeconform & Trivy
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -102,10 +102,3 @@ jobs:
           format: table
           exit-code: "1"
           severity: HIGH,CRITICAL
-
-      - name: Shell Script Syntax & Lint Check
-        run: |
-          for s in scripts/*.sh; do
-            bash -n "$s"
-          done
-          shellcheck -S warning scripts/*.sh
