@@ -1,0 +1,62 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cluster-autoscaler
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  finalizers:
+    - resources-finalizer.argocd.argocd.io
+spec:
+  project: default
+  source:
+    repoURL: https://kubernetes.github.io/autoscaler
+    chart: cluster-autoscaler
+    targetRevision: 9.61.0
+    helm:
+      valuesObject:
+        cloudProvider: aws
+        awsRegion: us-east-1
+        autoDiscovery:
+          clusterName: retail-store-prod-eks
+        image:
+          repository: registry.k8s.io/autoscaling/cluster-autoscaler
+          tag: v1.36.2
+        extraArgs:
+          balance-similar-node-groups: true
+          skip-nodes-with-system-pods: true
+          skip-nodes-with-local-storage: true
+          expander: least-waste
+          scale-down-enabled: true
+          scale-down-utilization-threshold: "0.5"
+          # Fast 3m scale-down for verification tests; typical long-running prod uses 10m
+          scale-down-unneeded-time: 3m
+          scale-down-delay-after-add: 3m
+          max-node-provision-time: 10m
+        rbac:
+          create: true
+          serviceAccount:
+            create: true
+            # Inherits EC2 System Node IAM Role via IMDSv2 (hop=2) on restricted accounts;
+            # on commercial AWS accounts, attach EKS Pod Identity or IRSA role ARN here.
+        nodeSelector:
+          role: system
+        tolerations:
+          - key: CriticalAddonsOnly
+            operator: Exists
+            effect: NoSchedule
+        priorityClassName: system-cluster-critical
+        resources:
+          requests:
+            cpu: 50m
+            memory: 128Mi
+          limits:
+            cpu: 200m
+            memory: 256Mi
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kube-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

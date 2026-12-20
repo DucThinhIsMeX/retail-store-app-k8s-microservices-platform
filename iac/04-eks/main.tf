@@ -6,6 +6,7 @@ locals {
   eks_kms_key_arn        = data.terraform_remote_state.security.outputs.eks_kms_key_arn
   data_kms_key_arn       = data.terraform_remote_state.security.outputs.data_kms_key_arn
   admin_principal_arn    = trimspace(var.cluster_admin_arn) != "" ? var.cluster_admin_arn : data.aws_caller_identity.current.arn
+  effective_lab_role_arn = trimspace(var.lab_role_arn) != "" ? var.lab_role_arn : "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/LabRole"
 }
 
 data "aws_caller_identity" "current" {}
@@ -72,7 +73,7 @@ resource "aws_iam_role_policy_attachment" "eks_cluster_policy" {
 resource "aws_eks_cluster" "main" {
   name     = local.cluster_name
   version  = var.eks_cluster_version
-  role_arn = var.use_lab_role ? var.lab_role_arn : aws_iam_role.eks_cluster[0].arn
+  role_arn = var.use_lab_role ? local.effective_lab_role_arn : aws_iam_role.eks_cluster[0].arn
 
   vpc_config {
     subnet_ids              = local.private_app_subnet_ids
@@ -189,7 +190,7 @@ resource "aws_launch_template" "system_nodes" {
 resource "aws_eks_node_group" "system" {
   cluster_name    = aws_eks_cluster.main.name
   node_group_name = "${local.name_prefix}-system"
-  node_role_arn   = var.use_lab_role ? var.lab_role_arn : aws_iam_role.system_nodes[0].arn
+  node_role_arn   = var.use_lab_role ? local.effective_lab_role_arn : aws_iam_role.system_nodes[0].arn
   subnet_ids      = local.private_app_subnet_ids
   ami_type        = "AL2023_x86_64_STANDARD"
   capacity_type   = "ON_DEMAND"
@@ -227,7 +228,10 @@ resource "aws_eks_node_group" "system" {
   ]
 }
 
-# --- App Managed Node Group (4x t3.medium across 2 AZs when Karpenter fallback is active) ---
+# --- App Managed Node Groups (Split by AZ for Cluster Autoscaler: app-a & app-b) ---
+# Verify ASG auto-discovery tags propagated by EKS after apply:
+#   aws autoscaling describe-auto-scaling-groups --region us-east-1 \
+#     --query "AutoScalingGroups[?contains(Tags[?Key=='eks:cluster-name'].Value, '${local.cluster_name}')].{Name:AutoScalingGroupName,Min:MinSize,Max:MaxSize,Tags:Tags[?starts_with(Key,'k8s.io/cluster-autoscaler')]}"
 resource "aws_launch_template" "app_nodes" {
   count       = (var.enable_app_node_group || var.use_lab_role) ? 1 : 0
   name_prefix = "${local.name_prefix}-app-"
@@ -237,14 +241,33 @@ resource "aws_launch_template" "app_nodes" {
     http_tokens                 = "required"
     http_put_response_hop_limit = var.use_lab_role ? 2 : 1
   }
+
+  user_data = base64encode(<<-EOF
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="BOUNDARY"
+
+--BOUNDARY
+Content-Type: application/node.eks.aws
+
+---
+apiVersion: node.eks.aws/v1alpha1
+kind: NodeConfig
+spec:
+  kubelet:
+    config:
+      maxPods: 110
+
+--BOUNDARY--
+EOF
+  )
 }
 
-resource "aws_eks_node_group" "app" {
+resource "aws_eks_node_group" "app_a" {
   count           = (var.enable_app_node_group || var.use_lab_role) ? 1 : 0
   cluster_name    = aws_eks_cluster.main.name
-  node_group_name = "${local.name_prefix}-app"
-  node_role_arn   = var.use_lab_role ? var.lab_role_arn : aws_iam_role.system_nodes[0].arn
-  subnet_ids      = local.private_app_subnet_ids
+  node_group_name = "${local.name_prefix}-app-a"
+  node_role_arn   = var.use_lab_role ? local.effective_lab_role_arn : aws_iam_role.system_nodes[0].arn
+  subnet_ids      = [local.private_app_subnet_ids[0]]
   ami_type        = "AL2023_x86_64_STANDARD"
   capacity_type   = "ON_DEMAND"
   instance_types  = var.app_node_instance_types
@@ -255,9 +278,9 @@ resource "aws_eks_node_group" "app" {
   }
 
   scaling_config {
-    desired_size = var.app_node_desired_size
-    min_size     = var.app_node_min_size
-    max_size     = var.app_node_max_size
+    desired_size = var.app_az_node_desired_size
+    min_size     = var.app_az_node_min_size
+    max_size     = var.app_az_node_max_size
   }
 
   update_config {
@@ -266,6 +289,60 @@ resource "aws_eks_node_group" "app" {
 
   labels = {
     workload = "app"
+  }
+
+  tags = {
+    "k8s.io/cluster-autoscaler/enabled"               = "true"
+    "k8s.io/cluster-autoscaler/${local.cluster_name}" = "owned"
+  }
+
+  lifecycle {
+    ignore_changes = [scaling_config[0].desired_size]
+  }
+
+  depends_on = [
+    aws_iam_role_policy_attachment.system_node_worker,
+    aws_iam_role_policy_attachment.system_node_cni,
+    aws_iam_role_policy_attachment.system_node_ecr
+  ]
+}
+
+resource "aws_eks_node_group" "app_b" {
+  count           = (var.enable_app_node_group || var.use_lab_role) ? 1 : 0
+  cluster_name    = aws_eks_cluster.main.name
+  node_group_name = "${local.name_prefix}-app-b"
+  node_role_arn   = var.use_lab_role ? local.effective_lab_role_arn : aws_iam_role.system_nodes[0].arn
+  subnet_ids      = [local.private_app_subnet_ids[1]]
+  ami_type        = "AL2023_x86_64_STANDARD"
+  capacity_type   = "ON_DEMAND"
+  instance_types  = var.app_node_instance_types
+
+  launch_template {
+    id      = aws_launch_template.app_nodes[0].id
+    version = aws_launch_template.app_nodes[0].latest_version
+  }
+
+  scaling_config {
+    desired_size = var.app_az_node_desired_size
+    min_size     = var.app_az_node_min_size
+    max_size     = var.app_az_node_max_size
+  }
+
+  update_config {
+    max_unavailable = 1
+  }
+
+  labels = {
+    workload = "app"
+  }
+
+  tags = {
+    "k8s.io/cluster-autoscaler/enabled"               = "true"
+    "k8s.io/cluster-autoscaler/${local.cluster_name}" = "owned"
+  }
+
+  lifecycle {
+    ignore_changes = [scaling_config[0].desired_size]
   }
 
   depends_on = [

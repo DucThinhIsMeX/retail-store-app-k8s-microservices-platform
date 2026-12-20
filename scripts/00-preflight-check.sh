@@ -31,9 +31,15 @@ else
 fi
 
 echo ""
-echo "=== Preflight Check: AWS Caller Identity ==="
+echo "=== Preflight Check: AWS Caller Identity & Auto Scaling Permissions ==="
 if aws sts get-caller-identity --output table >/dev/null 2>&1; then
   aws sts get-caller-identity --query '{Account:Account,Arn:Arn}' --output table
+  if aws autoscaling describe-auto-scaling-groups --region "${AWS_REGION:-us-east-1}" --max-items 5 >/dev/null 2>&1; then
+    echo "[OK] autoscaling:DescribeAutoScalingGroups permitted in ${AWS_REGION:-us-east-1} (Cluster Autoscaler discovery ready)."
+  else
+    echo "[WARN] autoscaling:DescribeAutoScalingGroups failed or restricted in ${AWS_REGION:-us-east-1}."
+    echo "       Verify attached IAM policies with: aws iam list-attached-role-policies --role-name <ROLE_NAME>"
+  fi
 else
   echo "[WARN] AWS credentials not active or invalid. Configure AWS SSO / profile before terraform apply."
 fi

@@ -1,5 +1,5 @@
 ==========================================
-Production Static Validation Run: 2026-12-20T06:44:34Z
+Production Static Validation Run: 2026-12-20T15:09:24Z
 ==========================================
 
 --- 1. Terraform Format Check ---
@@ -27,8 +27,8 @@ Success! The configuration is valid.
 
 --- 3. Kustomize Rendering & kubeconform Strict Schema Validation ---
 >>> Kustomize + kubeconform: gitops/bootstrap
-Summary: 8 resources found parsing stdin - Valid: 0, Invalid: 0, Errors: 0, Skipped: 8
-[PASS] gitops/bootstrap rendered (465 lines) and passed kubeconform
+Summary: 9 resources found parsing stdin - Valid: 0, Invalid: 0, Errors: 0, Skipped: 9
+[PASS] gitops/bootstrap rendered (535 lines) and passed kubeconform
 >>> Kustomize + kubeconform: gitops/infrastructure
 Summary: 1 resource found parsing stdin - Valid: 0, Invalid: 0, Errors: 0, Skipped: 1
 [PASS] gitops/infrastructure rendered (9 lines) and passed kubeconform
@@ -100,6 +100,8 @@ Report Summary
 │ apps/retail-store/07-ingress.yaml          │ kubernetes │         0         │
 ├────────────────────────────────────────────┼────────────┼───────────────────┤
 │ bootstrap/app-alloy.yaml                   │ kubernetes │         0         │
+├────────────────────────────────────────────┼────────────┼───────────────────┤
+│ bootstrap/app-cluster-autoscaler.yaml      │ kubernetes │         0         │
 ├────────────────────────────────────────────┼────────────┼───────────────────┤
 │ bootstrap/app-eso.yaml                     │ kubernetes │         0         │
 ├────────────────────────────────────────────┼────────────┼───────────────────┤

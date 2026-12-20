@@ -4,9 +4,9 @@ availability_zones = ["us-east-1a", "us-east-1b"]
 project_name       = "retail-store"
 environment        = "prod"
 
-# Pre-existing IAM Role (use_lab_role = true for restricted IAM accounts)
+# Pre-existing IAM Role (when use_lab_role = true; empty string auto-resolves arn:aws:iam::<ACCOUNT_ID>:role/LabRole)
 use_lab_role = true
-lab_role_arn = "arn:aws:iam::302913438297:role/LabRole"
+lab_role_arn = ""
 
 # Network (01-network)
 single_nat_gateway         = false
@@ -30,15 +30,15 @@ valkey_num_cache_clusters         = 2
 valkey_multi_az_enabled           = true
 valkey_automatic_failover_enabled = true
 
-# EKS (04-eks)
+# EKS (04-eks): System 2x t3.medium fixed + App per-AZ (app-a & app-b: 2..3 each => 6..8 total cluster nodes)
 eks_cluster_version              = "1.36"
 eks_node_instance_types          = ["t3.medium"]
 eks_node_desired_size            = 2
 eks_node_min_size                = 2
-eks_node_max_size                = 3
+eks_node_max_size                = 2
 enable_app_node_group            = true
 app_node_instance_types          = ["t3.medium"]
-app_node_desired_size            = 4
-app_node_min_size                = 4
-app_node_max_size                = 6
+app_az_node_desired_size         = 2
+app_az_node_min_size             = 2
+app_az_node_max_size             = 3
 control_plane_log_retention_days = 30

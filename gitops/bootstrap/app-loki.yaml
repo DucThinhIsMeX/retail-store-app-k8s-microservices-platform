@@ -24,9 +24,10 @@ spec:
             retention_period: 168h
           storage:
             type: s3
+            # Substitute <ACCOUNT_ID> from `terraform -chdir=iac/04-eks output -raw loki_s3_bucket_name` before live sync
             bucketNames:
-              chunks: retail-store-prod-loki-logs-302913438297
-              ruler: retail-store-prod-loki-logs-302913438297
+              chunks: retail-store-prod-loki-logs-<ACCOUNT_ID>
+              ruler: retail-store-prod-loki-logs-<ACCOUNT_ID>
             s3:
               region: us-east-1
           schemaConfig:

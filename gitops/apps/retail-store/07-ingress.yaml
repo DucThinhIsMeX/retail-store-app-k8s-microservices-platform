@@ -11,8 +11,9 @@ metadata:
     alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
     alb.ingress.kubernetes.io/ssl-redirect: "443"
     alb.ingress.kubernetes.io/ssl-policy: ELBSecurityPolicy-TLS13-1-2-2021-06
-    alb.ingress.kubernetes.io/certificate-arn: arn:aws:acm:us-east-1:302913438297:certificate/4396671d-5278-4fc8-82fa-e3ce5c1cd63b
-    alb.ingress.kubernetes.io/wafv2-acl-arn: arn:aws:wafv2:us-east-1:302913438297:regional/webacl/retail-store-prod-alb-waf/b0dcdd58-9e42-494d-8515-190ba89d1e6c
+    # Substitute from `terraform -chdir=iac/02-security-edge output` before live sync:
+    alb.ingress.kubernetes.io/certificate-arn: arn:aws:acm:us-east-1:<ACCOUNT_ID>:certificate/<ACM_CERTIFICATE_ID>
+    alb.ingress.kubernetes.io/wafv2-acl-arn: arn:aws:wafv2:us-east-1:<ACCOUNT_ID>:regional/webacl/retail-store-prod-alb-waf/<WAF_WEB_ACL_ID>
 spec:
   ingressClassName: alb
   rules:

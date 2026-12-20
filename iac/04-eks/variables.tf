@@ -58,39 +58,39 @@ variable "eks_node_min_size" {
 }
 
 variable "eks_node_max_size" {
-  description = "Maximum number of System nodes"
+  description = "Maximum number of System nodes (fixed at 2 across 2 AZs)"
   type        = number
-  default     = 3
+  default     = 2
 }
 
 variable "enable_app_node_group" {
-  description = "Create App Managed Node Group (4x t3.medium, 2 per AZ)"
+  description = "Create per-AZ App Managed Node Groups (app-a & app-b, 4..6x t3.medium)"
   type        = bool
   default     = false
 }
 
 variable "app_node_instance_types" {
-  description = "Instance types for App Managed Node Group"
+  description = "Instance types for App Managed Node Groups"
   type        = list(string)
   default     = ["t3.medium"]
 }
 
-variable "app_node_desired_size" {
-  description = "Desired number of App nodes (2 per AZ across 2 AZs)"
+variable "app_az_node_desired_size" {
+  description = "Initial desired App nodes per AZ (2 per AZ = 4 total)"
   type        = number
-  default     = 4
+  default     = 2
 }
 
-variable "app_node_min_size" {
-  description = "Minimum number of App nodes"
+variable "app_az_node_min_size" {
+  description = "Minimum App nodes per AZ (2 per AZ = 4 total)"
   type        = number
-  default     = 4
+  default     = 2
 }
 
-variable "app_node_max_size" {
-  description = "Maximum number of App nodes"
+variable "app_az_node_max_size" {
+  description = "Maximum App nodes per AZ (3 per AZ = 6 total; cluster max 8 EC2)"
   type        = number
-  default     = 6
+  default     = 3
 }
 
 variable "control_plane_log_retention_days" {

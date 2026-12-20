@@ -23,9 +23,9 @@ variable "vpc_cidr" {
 }
 
 variable "availability_zones" {
-  description = "List of 2 Availability Zones"
+  description = "List of 2 Availability Zones (default us-east-1; override for ap-southeast-1)"
   type        = list(string)
-  default     = ["ap-southeast-1a", "ap-southeast-1b"]
+  default     = ["us-east-1a", "us-east-1b"]
 }
 
 variable "public_subnet_cidrs" {

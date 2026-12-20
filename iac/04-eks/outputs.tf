@@ -23,6 +23,19 @@ output "karpenter_interruption_queue_name" {
   value       = aws_sqs_queue.karpenter_interruption.name
 }
 
+output "system_node_group_name" {
+  description = "System Managed Node Group name"
+  value       = aws_eks_node_group.system.node_group_name
+}
+
+output "app_node_group_names" {
+  description = "Per-AZ App Managed Node Group names (app-a, app-b)"
+  value = (var.enable_app_node_group || var.use_lab_role) ? [
+    aws_eks_node_group.app_a[0].node_group_name,
+    aws_eks_node_group.app_b[0].node_group_name
+  ] : []
+}
+
 output "loki_s3_bucket_name" {
   description = "S3 bucket name for Loki log storage"
   value       = "${local.name_prefix}-loki-logs-${data.aws_caller_identity.current.account_id}"

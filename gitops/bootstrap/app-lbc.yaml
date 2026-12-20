@@ -15,10 +15,10 @@ spec:
     targetRevision: 1.11.0
     helm:
       valuesObject:
-        # Substitute vpcId from 01-network outputs before applying live
+        # Substitute vpcId from `terraform -chdir=iac/01-network output -raw vpc_id` before live sync
         clusterName: retail-store-prod-eks
         region: us-east-1
-        vpcId: vpc-068c09b33768c8d2d
+        vpcId: <VPC_ID>
         serviceAccount:
           create: true
           name: aws-load-balancer-controller
