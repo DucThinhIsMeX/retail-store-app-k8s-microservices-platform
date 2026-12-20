@@ -7,7 +7,7 @@ Dự án thuộc học phần **NT114.R11 - Đồ án chuyên ngành (HK1, 2026-
 
 - `iac/00-bootstrap` → `iac/05-platform-addons`: Hạ tầng Terraform phân tầng 6 lớp (`iac/envs/prod.tfvars`), gồm System Node Group (`2 × t3.medium` cố định) và 2 App Managed Node Groups tách theo từng AZ (`app-a`, `app-b`, `2..3 × t3.medium`/AZ, `NodeConfig maxPods: 110`).
 - `gitops/bootstrap`: ArgoCD App-of-Apps điều phối AWS LBC (`1.11.0`), External Secrets Operator (`0.12.1`), Metrics Server (`3.12.2`), Cluster Autoscaler (`9.61.0` / `v1.36.2`), PLG Observability (`kube-prometheus-stack 67.4.0`, `grafana-community/loki 22.6.0`, `grafana/alloy 1.17.0`), và `retail-store`.
-- `gitops/infrastructure`: `ClusterSecretStore` (ESO) và Helm values cho Loki (`TSDB v13` -> S3) & Grafana Alloy.
+- `gitops/infrastructure`: `ClusterSecretStore` (ESO) kết nối AWS Secrets Manager.
 - `gitops/apps/retail-store`: Manifests Kustomize cho 5 microservices (`ui`, `catalog`, `carts`, `checkout`, `orders`) kết nối Managed Services (`RDS MySQL`, `RDS PostgreSQL`, `SQS + DLQ`, `ElastiCache Valkey`, `DynamoDB`), `HPA` (`5/5` services), `PDB`, `TopologySpreadConstraints`, `NetworkPolicy`, Pod Security `restricted`, và Ingress HTTPS TLS 1.3 + AWS WAFv2.
 - `scripts/`: `00-preflight-check.sh`, `01-validate-all.sh`, `02-ha-test-suite.sh`, `03-print-dns-records.sh`, `99-safe-destroy.sh`.
 
@@ -50,7 +50,7 @@ done
 # 3. Điền các giá trị thực tế từ terraform output vào GitOps manifests trước khi push/sync ArgoCD
 # - app-lbc.yaml: vpcId <- terraform -chdir=iac/01-network output -raw vpc_id
 # - 07-ingress.yaml: certificate-arn & wafv2-acl-arn <- terraform -chdir=iac/02-security-edge output
-# - app-loki.yaml & loki-values.yaml: <ACCOUNT_ID> <- aws sts get-caller-identity --query Account --output text
+# - app-loki.yaml: <ACCOUNT_ID> <- aws sts get-caller-identity --query Account --output text
 
 # 4. Xuất bản ghi CNAME ACM validation (nếu dùng DNS ngoài như ClouDNS)
 ./scripts/03-print-dns-records.sh

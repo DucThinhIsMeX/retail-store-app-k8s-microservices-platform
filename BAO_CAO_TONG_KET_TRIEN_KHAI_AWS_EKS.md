@@ -499,22 +499,21 @@ flowchart LR
 
 ### 4.6. CI/CD, Observability (PLG) và Tự động hóa vận hành
 
-Quy trình kiểm tra liên tục khai báo tại [`.github/workflows/ci.yml`](.github/workflows/ci.yml) chạy tự động trên mỗi lần `push` hoặc `pull_request` vào nhánh `main`, không lưu bất kỳ static AWS key nào nhờ xác thực OIDC tùy chọn (`aws-actions/configure-aws-credentials@v4` khi biến `vars.AWS_ROLE_ARN` được cấu hình). Pipeline kết hợp `terraform fmt/validate` cả 6 lớp (với `.terraform.lock.hcl` khóa đa nền tảng `linux_amd64` + `windows_amd64`), `kubectl kustomize` + `kubeconform -strict` cho `gitops/bootstrap`, `gitops/infrastructure`, `gitops/apps/retail-store`, `helm template` kiểm chứng lược đồ cho `loki` và `alloy`, `trivy config` (`aquasecurity/trivy-action@v0.35.0`, `--severity HIGH,CRITICAL --exit-code 1` kèm `.trivyignore` ghi rõ ngoại lệ `AWS-0040`/`AWS-0041` trên EKS Public API endpoint) và `bash -n scripts/*.sh`.
+Quy trình kiểm tra liên tục khai báo tại [`.github/workflows/ci.yml`](.github/workflows/ci.yml) chạy tự động trên mỗi lần `push` hoặc `pull_request` vào nhánh `main` (chỉ yêu cầu quyền tối thiểu `contents: read`, bỏ qua các thay đổi thuần tài liệu `**/*.md` và bật `concurrency` hủy phiên cũ khi có commit mới). Pipeline kết hợp `terraform fmt/validate` cả 6 lớp (với `.terraform.lock.hcl` khóa đa nền tảng `linux_amd64` + `windows_amd64`), `kubectl kustomize` + `kubeconform` (`v0.6.7`, `-strict`) cho `gitops/bootstrap`, `gitops/infrastructure`, `gitops/apps/retail-store`, `helm template` kiểm chứng lược đồ trực tiếp từ `valuesObject` trong `app-loki.yaml`, `app-alloy.yaml` và `app-cluster-autoscaler.yaml`, `trivy config` (`aquasecurity/trivy-action@v0.35.0`, `--severity HIGH,CRITICAL --exit-code 1` kèm `.trivyignore` ghi rõ ngoại lệ `AWS-0040`/`AWS-0041` trên EKS Public API endpoint) cùng `bash -n` và `shellcheck -S warning` cho `scripts/*.sh`.
 
 ```mermaid
 flowchart LR
     classDef ci fill:#f8f9fa,stroke:#333333,color:#111111;
     classDef cd fill:#ffffff,stroke:#333333,color:#111111;
 
-    Dev["Kỹ sư Push / PR -> GitHub main"] --> J1["Job: terraform-validate<br/>TF 1.16.4: fmt -check -recursive<br/>init -backend=false + validate (6 layers)"]
-    Dev --> J2["Job: gitops-and-security-validate<br/>kustomize + kubeconform -strict (3 targets)<br/>helm template Loki/Alloy + trivy exit-code 1 + bash -n"]
-    Dev --> J3["Job: aws-oidc-verify (Nếu có AWS_ROLE_ARN)<br/>IAM OIDC id-token -> aws sts get-caller-identity"]
+    Dev["Kỹ sư Push / PR -> GitHub main<br/>(paths-ignore: **/*.md | concurrency)"] --> J1["Job: terraform-validate<br/>TF 1.16.4: fmt -check -recursive<br/>init -backend=false + validate (6 layers)"]
+    Dev --> J2["Job: gitops-and-security-validate<br/>kustomize + kubeconform v0.6.7 -strict<br/>helm template (Loki/Alloy/CA) + trivy + shellcheck"]
 
     J1 & J2 --> Repo["GitHub Repository (main)<br/>Single Source of Truth"]
     Repo -->|"Poll / Refresh"| Argo["ArgoCD Controller<br/>automated: prune=true, selfHeal=true"]
     Argo -->|"So sánh & Đồng bộ"| Cluster["EKS Cluster<br/>Phát hiện drift -> Tự hoàn nguyên"]
 
-    class Dev,J1,J2,J3 ci;
+    class Dev,J1,J2 ci;
     class Repo,Argo,Cluster cd;
 ```
 
@@ -581,7 +580,7 @@ Bảng dưới đây tổng hợp các điểm kỹ thuật quan trọng cần l
 
 | STT | Hạng mục kỹ thuật | Nguyên nhân & Chi tiết cấu hình | Giải pháp áp dụng trong mã nguồn |
 | :--- | :--- | :--- | :--- |
-| 1 | `Grafana Alloy` (`readOnlyRootFilesystem: true`) & tên Service Loki | Container Alloy cần ghi trạng thái cục bộ vào `/tmp/alloy`, đồng thời ArgoCD Application `observability-loki` tạo Kubernetes Service tên `observability-loki` (không phải `loki`) | Gắn `controller.volumes.extra` (`emptyDir: {}`) + `alloy.mounts.extra` (`/tmp`) trong `app-alloy.yaml`/`alloy-values.yaml`, và trỏ đồng nhất URL đẩy/truy vấn về `http://observability-loki.monitoring.svc.cluster.local:3100`. |
+| 1 | `Grafana Alloy` (`readOnlyRootFilesystem: true`) & tên Service Loki | Container Alloy cần ghi trạng thái cục bộ vào `/tmp/alloy`, đồng thời ArgoCD Application `observability-loki` tạo Kubernetes Service tên `observability-loki` (không phải `loki`) | Gắn `controller.volumes.extra` (`emptyDir: {}`) + `alloy.mounts.extra` (`/tmp`) trong `app-alloy.yaml`, và trỏ đồng nhất URL đẩy/truy vấn về `http://observability-loki.monitoring.svc.cluster.local:3100`. |
 | 2 | ArgoCD `7.7.16` (`v2.13.3`) so sánh schema Kubernetes `1.36` | Kubernetes `1.36` bổ sung `.status.terminatingReplicas` trên `Deployment`, gây xung đột structured-merge diff khi ArgoCD `v2.13.3` bật `ServerSideApply=true` | Thiết lập `ServerSideDiff=false` trong `app-observability.yaml` / `app-loki.yaml` (hoặc nâng cấp ArgoCD lên `2.14+/3.x` ở giai đoạn phát triển tiếp theo). |
 | 3 | Phân biệt lưu trữ AZ-local (`gp3`) với workload ứng dụng | Prometheus (`20Gi`), Grafana (`5Gi`) và Loki TSDB (`10Gi`) dùng `StorageClass gp3` (`WaitForFirstConsumer`, RWO gắn theo 1 AZ), khác với 5 microservices `retail-store` (`0 PVC`) | Tách toàn bộ dữ liệu ứng dụng ra RDS/Valkey/DynamoDB/SQS để các pod nghiệp vụ chuyển AZ tự do; giữ ghi chú hạn chế đơn AZ của Prometheus/Grafana tại Mục 6.2. |
 | 4 | Chuỗi DSN MySQL của `catalog` (Go) | Mã nguồn `src/catalog/repository/repository.go` (`v1.6.3`) nối mật khẩu bằng `fmt.Sprintf` không URL-encode | Đặt `special = false` (`24` ký tự chữ-số) cho `random_password.catalog_db` trong `iac/03-data/main.tf` và bật `apply_immediately = true`. |
@@ -638,7 +637,7 @@ Bảng dưới đây tổng hợp các điểm kỹ thuật quan trọng cần l
 │   └── envs/prod.tfvars            # Cấu hình Production (`us-east-1`, Pay-as-you-go HA)
 ├── gitops/
 │   ├── bootstrap/                  # ArgoCD Applications theo sync-wave (1..3, gồm cluster-autoscaler, app-loki, app-alloy)
-│   ├── infrastructure/             # ClusterSecretStore & observability values (Loki, Alloy)
+│   ├── infrastructure/             # ClusterSecretStore (ESO) & cấu hình hạ tầng cụm
 │   └── apps/retail-store/          # 5 microservices v1.6.3, ESO, HPA (5/5), PDB, NetworkPolicy, Ingress TLS 1.3
 ├── scripts/                        # 00-preflight-check.sh, 01-validate-all.sh, 02-ha-test-suite.sh, 03-print-dns-records.sh, 99-safe-destroy.sh
 ├── .gitignore                      # Loại trừ .env*, *.tfstate*, *.pem, *.key và log nhạy cảm

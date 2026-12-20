@@ -46,14 +46,14 @@ mkdir -p "$TF_PLUGIN_CACHE_DIR"
   done
   echo ""
 
-  echo "--- 4. PLG Helm Values Template & Schema Validation ---"
+  echo "--- 4. Helm Values Template & Schema Validation (Direct from ArgoCD Apps) ---"
   if ! helm repo list 2>/dev/null | grep -q "grafana-community"; then
     helm repo add grafana-community https://grafana-community.github.io/helm-charts --force-update >/dev/null
     helm repo update grafana-community >/dev/null
   fi
   echo ">>> Helm template + kubeconform: grafana-community/loki (22.6.0)"
-  helm template loki grafana-community/loki --version 22.6.0 -n monitoring \
-    -f "${ROOT_DIR}/gitops/infrastructure/observability/loki-values.yaml" \
+  awk '/^      valuesObject:/{f=1; next} f && /^  [^ ]/{exit} f{print substr($0, 9)}' "${ROOT_DIR}/gitops/bootstrap/app-loki.yaml" \
+    | helm template loki grafana-community/loki --version 22.6.0 -n monitoring -f - \
     | kubeconform -strict -ignore-missing-schemas -summary
 
   if ! helm repo list 2>/dev/null | grep -q "^grafana[[:space:]]"; then
@@ -61,8 +61,17 @@ mkdir -p "$TF_PLUGIN_CACHE_DIR"
     helm repo update grafana >/dev/null
   fi
   echo ">>> Helm template + kubeconform: grafana/alloy (1.17.0)"
-  helm template alloy grafana/alloy --version 1.17.0 -n monitoring \
-    -f "${ROOT_DIR}/gitops/infrastructure/observability/alloy-values.yaml" \
+  awk '/^      valuesObject:/{f=1; next} f && /^  [^ ]/{exit} f{print substr($0, 9)}' "${ROOT_DIR}/gitops/bootstrap/app-alloy.yaml" \
+    | helm template alloy grafana/alloy --version 1.17.0 -n monitoring -f - \
+    | kubeconform -strict -ignore-missing-schemas -summary
+
+  if ! helm repo list 2>/dev/null | grep -q "^autoscaler[[:space:]]"; then
+    helm repo add autoscaler https://kubernetes.github.io/autoscaler --force-update >/dev/null
+    helm repo update autoscaler >/dev/null
+  fi
+  echo ">>> Helm template + kubeconform: autoscaler/cluster-autoscaler (9.61.0)"
+  awk '/^      valuesObject:/{f=1; next} f && /^  [^ ]/{exit} f{print substr($0, 9)}' "${ROOT_DIR}/gitops/bootstrap/app-cluster-autoscaler.yaml" \
+    | helm template cluster-autoscaler autoscaler/cluster-autoscaler --version 9.61.0 -n kube-system -f - \
     | kubeconform -strict -ignore-missing-schemas -summary
   echo ""
 
