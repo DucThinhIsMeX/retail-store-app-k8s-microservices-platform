@@ -5,10 +5,10 @@ Dự án thuộc học phần **NT114.R11 - Đồ án chuyên ngành (HK1, 2026-
 
 ## Cấu trúc thư mục
 
-- `iac/00-bootstrap` → `iac/05-platform-addons`: Hạ tầng Terraform phân tầng 6 lớp (cấu hình thống nhất tại `iac/envs/prod.tfvars`).
-- `gitops/bootstrap`: ArgoCD App-of-Apps điều phối AWS LBC, External Secrets Operator, Metrics Server, Cluster Autoscaler (`v1.36.2`), PLG Observability (`kube-prometheus-stack`, `grafana-community/loki`, `grafana/alloy`), và `retail-store`. *(Đã đóng gói sẵn `app-karpenter.yaml` cho cụm dùng EC2 Fleet/Spot.)*
-- `gitops/infrastructure`: `ClusterSecretStore` (ESO), Helm values cho Loki (`TSDB v13` -> S3) & Grafana Alloy, và cấu hình Karpenter (`NodePool`/`EC2NodeClass`) tùy chọn.
-- `gitops/apps/retail-store`: Manifests Kustomize cho 5 microservices (`ui`, `catalog`, `carts`, `checkout`, `orders`) kết nối Managed Services (`RDS MySQL`, `RDS PostgreSQL`, `SQS + DLQ`, `ElastiCache Valkey`, `DynamoDB`), `HPA`, `PDB`, `TopologySpreadConstraints`, `NetworkPolicy`, Pod Security `restricted`, và Ingress HTTPS TLS 1.3 + AWS WAFv2.
+- `iac/00-bootstrap` → `iac/05-platform-addons`: Hạ tầng Terraform phân tầng 6 lớp (`iac/envs/prod.tfvars`), gồm System Node Group (`2 × t3.medium` cố định) và 2 App Managed Node Groups tách theo từng AZ (`app-a`, `app-b`, `2..3 × t3.medium`/AZ, `NodeConfig maxPods: 110`).
+- `gitops/bootstrap`: ArgoCD App-of-Apps điều phối AWS LBC (`1.11.0`), External Secrets Operator (`0.12.1`), Metrics Server (`3.12.2`), Cluster Autoscaler (`9.61.0` / `v1.36.2`), PLG Observability (`kube-prometheus-stack 67.4.0`, `grafana-community/loki 22.6.0`, `grafana/alloy 1.17.0`), và `retail-store`.
+- `gitops/infrastructure`: `ClusterSecretStore` (ESO) và Helm values cho Loki (`TSDB v13` -> S3) & Grafana Alloy.
+- `gitops/apps/retail-store`: Manifests Kustomize cho 5 microservices (`ui`, `catalog`, `carts`, `checkout`, `orders`) kết nối Managed Services (`RDS MySQL`, `RDS PostgreSQL`, `SQS + DLQ`, `ElastiCache Valkey`, `DynamoDB`), `HPA` (`5/5` services), `PDB`, `TopologySpreadConstraints`, `NetworkPolicy`, Pod Security `restricted`, và Ingress HTTPS TLS 1.3 + AWS WAFv2.
 - `scripts/`: `00-preflight-check.sh`, `01-validate-all.sh`, `02-ha-test-suite.sh`, `03-print-dns-records.sh`, `99-safe-destroy.sh`.
 
 ## Yêu cầu công cụ
@@ -22,8 +22,6 @@ Dự án thuộc học phần **NT114.R11 - Đồ án chuyên ngành (HK1, 2026-
 ./scripts/00-preflight-check.sh
 ./scripts/01-validate-all.sh
 ```
-
-Log kết quả kiểm tra tĩnh lưu tại `docs/evidence/static-validation-prod.log`.
 
 ## Hướng dẫn triển khai Production (`us-east-1` mặc định)
 

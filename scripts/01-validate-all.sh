@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-LOG_FILE="${ROOT_DIR}/docs/evidence/static-validation-prod.log"
+LOG_FILE="${LOG_FILE:-/tmp/static-validation-prod.log}"
 mkdir -p "$(dirname "$LOG_FILE")"
 
 export TF_PLUGIN_CACHE_DIR="${TF_PLUGIN_CACHE_DIR:-/tmp/tf-plugin-cache}"
