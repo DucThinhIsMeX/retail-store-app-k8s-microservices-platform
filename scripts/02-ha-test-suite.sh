@@ -142,8 +142,9 @@ fi
 echo ""
 echo "=== 4. PLG Observability Pipeline Check (Prometheus + Loki + Alloy) ==="
 kubectl get pods -n monitoring -o wide
-if kubectl get svc loki -n monitoring >/dev/null 2>&1; then
-  kubectl port-forward -n monitoring svc/loki 13100:3100 >/dev/null 2>&1 &
+LOKI_SVC=$(kubectl get svc -n monitoring -o name 2>/dev/null | grep -E 'service/(observability-loki|loki)$' | head -n1 | cut -d/ -f2 || true)
+if [[ -n "$LOKI_SVC" ]]; then
+  kubectl port-forward -n monitoring "svc/${LOKI_SVC}" 13100:3100 >/dev/null 2>&1 &
   LOKI_PF_PID=$!
   sleep 3
   END_NS=$(date +%s)000000000

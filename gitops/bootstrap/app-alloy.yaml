@@ -17,6 +17,10 @@ spec:
       valuesObject:
         controller:
           type: daemonset
+          volumes:
+            extra:
+              - name: tmp
+                emptyDir: {}
           tolerations:
             - key: CriticalAddonsOnly
               operator: Exists
@@ -30,6 +34,10 @@ spec:
         alloy:
           clustering:
             enabled: false
+          mounts:
+            extra:
+              - name: tmp
+                mountPath: /tmp
           extraEnv:
             - name: NODE_NAME
               valueFrom:
@@ -89,7 +97,7 @@ spec:
 
               loki.write "default" {
                 endpoint {
-                  url = "http://loki.monitoring.svc.cluster.local:3100/loki/api/v1/push"
+                  url = "http://observability-loki.monitoring.svc.cluster.local:3100/loki/api/v1/push"
                 }
               }
   destination:

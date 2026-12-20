@@ -2,6 +2,10 @@
 # DaemonSet collecting container logs per node via Kubernetes API (no privileged hostPath mount)
 controller:
   type: daemonset
+  volumes:
+    extra:
+      - name: tmp
+        emptyDir: {}
   tolerations:
     - key: CriticalAddonsOnly
       operator: Exists
@@ -15,6 +19,10 @@ rbac:
 alloy:
   clustering:
     enabled: false
+  mounts:
+    extra:
+      - name: tmp
+        mountPath: /tmp
   extraEnv:
     - name: NODE_NAME
       valueFrom:
@@ -74,6 +82,6 @@ alloy:
 
       loki.write "default" {
         endpoint {
-          url = "http://loki.monitoring.svc.cluster.local:3100/loki/api/v1/push"
+          url = "http://observability-loki.monitoring.svc.cluster.local:3100/loki/api/v1/push"
         }
       }
