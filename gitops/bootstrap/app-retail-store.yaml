@@ -10,7 +10,7 @@ metadata:
 spec:
   project: default
   source:
-    repoURL: https://github.com/DucThinhIsMeX/plane-k8s-microservices-platform.git
+    repoURL: https://github.com/DucThinhIsMeX/retail-store-app-k8s-microservices-platform.git
     targetRevision: main
     path: gitops/apps/retail-store
   destination:

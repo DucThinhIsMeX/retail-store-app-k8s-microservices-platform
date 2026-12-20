@@ -12,7 +12,7 @@
 | **Sinh viên thực hiện** | Đào Đức Thịnh (`23521495` - Chủ nhiệm đề tài) |
 | | Nguyễn Bá Thiện (`23521480`) |
 | **Ứng dụng mẫu** | `aws-containers/retail-store-sample-app` (`v1.6.3`) |
-| **Kho mã nguồn** | `https://github.com/DucThinhIsMeX/plane-k8s-microservices-platform` |
+| **Kho mã nguồn** | `https://github.com/DucThinhIsMeX/retail-store-app-k8s-microservices-platform` |
 | **Cấu hình triển khai duy nhất (`prod.tfvars`)** | AWS (Pay-as-you-go), vùng `us-east-1` (N. Virginia), 2 Availability Zones (`us-east-1a`, `us-east-1b`) |
 
 ---

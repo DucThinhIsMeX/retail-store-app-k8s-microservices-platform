@@ -24,7 +24,7 @@ variable "state_bucket" {
 variable "gitops_repo_url" {
   description = "Git repository URL for ArgoCD App-of-Apps"
   type        = string
-  default     = "https://github.com/DucThinhIsMeX/plane-k8s-microservices-platform.git"
+  default     = "https://github.com/DucThinhIsMeX/retail-store-app-k8s-microservices-platform.git"
 }
 
 variable "gitops_target_revision" {
