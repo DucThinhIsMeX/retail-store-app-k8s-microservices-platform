@@ -1,7 +1,7 @@
 variable "aws_region" {
   description = "AWS region"
   type        = string
-  default     = "ap-southeast-1"
+  default     = "us-east-1"
 }
 
 variable "project_name" {
@@ -11,9 +11,9 @@ variable "project_name" {
 }
 
 variable "environment" {
-  description = "Environment name (dev or prod)"
+  description = "Deployment environment name"
   type        = string
-  default     = "dev"
+  default     = "prod"
 }
 
 variable "state_bucket" {
@@ -22,9 +22,15 @@ variable "state_bucket" {
 }
 
 variable "eks_cluster_version" {
-  description = "Amazon EKS Kubernetes version (verify Standard Support in ap-southeast-1 before apply)"
+  description = "Amazon EKS Kubernetes version"
   type        = string
   default     = "1.36"
+}
+
+variable "eks_public_access_cidrs" {
+  description = "CIDR blocks allowed to reach the public EKS API server endpoint"
+  type        = list(string)
+  default     = ["0.0.0.0/0"]
 }
 
 variable "cluster_admin_arn" {
@@ -57,20 +63,50 @@ variable "eks_node_max_size" {
   default     = 3
 }
 
+variable "enable_app_node_group" {
+  description = "Create App Managed Node Group (4x t3.medium, 2 per AZ)"
+  type        = bool
+  default     = false
+}
+
+variable "app_node_instance_types" {
+  description = "Instance types for App Managed Node Group"
+  type        = list(string)
+  default     = ["t3.medium"]
+}
+
+variable "app_node_desired_size" {
+  description = "Desired number of App nodes (2 per AZ across 2 AZs)"
+  type        = number
+  default     = 4
+}
+
+variable "app_node_min_size" {
+  description = "Minimum number of App nodes"
+  type        = number
+  default     = 4
+}
+
+variable "app_node_max_size" {
+  description = "Maximum number of App nodes"
+  type        = number
+  default     = 6
+}
+
 variable "control_plane_log_retention_days" {
   description = "CloudWatch log retention in days for EKS control plane logs"
   type        = number
-  default     = 14
+  default     = 30
 }
 
 variable "use_lab_role" {
-  description = "Use pre-existing IAM LabRole (for AWS Academy Learner Lab)"
+  description = "Use pre-existing IAM role for restricted accounts"
   type        = bool
   default     = false
 }
 
 variable "lab_role_arn" {
-  description = "ARN of pre-existing IAM LabRole when use_lab_role is true"
+  description = "ARN of pre-existing IAM role when use_lab_role is true"
   type        = string
   default     = ""
 }

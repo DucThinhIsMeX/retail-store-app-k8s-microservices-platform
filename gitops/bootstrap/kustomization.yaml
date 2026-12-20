@@ -5,11 +5,10 @@ resources:
   - app-lbc.yaml
   - app-eso.yaml
   - app-metrics-server.yaml
-  # Karpenter requires ec2:CreateFleet / pricing:GetProducts (blocked in AWS Academy SCP).
-  # Enable on standard AWS accounts; AWS Academy uses Terraform App Managed Node Group:
+  # Karpenter requires ec2:CreateFleet; disabled when App Managed Node Group (4x t3.medium) is active:
   # - app-karpenter.yaml
   - app-infrastructure-configs.yaml
   - app-observability.yaml
+  - app-loki.yaml
+  - app-alloy.yaml
   - app-retail-store.yaml
-  # Optional AIOps Guardian (disabled by default):
-  # - ../optional/aiops-guardian/argocd-app.yaml

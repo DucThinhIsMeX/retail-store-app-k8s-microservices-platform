@@ -15,9 +15,10 @@ spec:
     targetRevision: 1.11.0
     helm:
       valuesObject:
-        clusterName: retail-store-dev-eks
+        # Substitute vpcId from 01-network outputs before applying live
+        clusterName: retail-store-prod-eks
         region: us-east-1
-        vpcId: vpc-0553429dc0f69a392
+        vpcId: vpc-068c09b33768c8d2d
         serviceAccount:
           create: true
           name: aws-load-balancer-controller

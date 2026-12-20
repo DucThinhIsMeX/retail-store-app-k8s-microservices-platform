@@ -12,10 +12,10 @@ spec:
   source:
     repoURL: public.ecr.aws/karpenter
     chart: karpenter
-    targetRevision: 1.15.0
+    targetRevision: 1.15.5
     helm:
       valuesObject:
-        replicas: 1
+        replicas: 2
         serviceAccount:
           name: karpenter
         nodeSelector:
@@ -25,9 +25,9 @@ spec:
             operator: Exists
             effect: NoSchedule
         settings:
-          clusterName: retail-store-dev-eks
-          clusterEndpoint: https://228CAD940737020249092E6C263CFF44.gr7.us-east-1.eks.amazonaws.com
-          interruptionQueue: retail-store-dev-eks-karpenter-interruption
+          clusterName: retail-store-prod-eks
+          clusterEndpoint: <EKS_CLUSTER_ENDPOINT>
+          interruptionQueue: retail-store-prod-eks-karpenter-interruption
   destination:
     server: https://kubernetes.default.svc
     namespace: karpenter

@@ -1,0 +1,10 @@
+# Intentional architectural exceptions for Trivy config scan (do NOT disable globally).
+#
+# AWS-0040 & AWS-0041 (iac/04-eks/main.tf):
+#   EKS Control Plane endpoint_public_access remains enabled (configurable via
+#   var.eks_public_access_cidrs) so Terraform 05-platform-addons (Helm ArgoCD),
+#   GitHub Actions OIDC, and operator kubectl can bootstrap and operate the cluster
+#   without a Bastion host or Client VPN. Access is still gated by IAM + EKS Access
+#   Entries (API mode) and Kubernetes Secrets are KMS-encrypted.
+AWS-0040
+AWS-0041

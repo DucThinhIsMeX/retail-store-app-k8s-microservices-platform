@@ -1,7 +1,7 @@
 variable "aws_region" {
   description = "AWS region"
   type        = string
-  default     = "ap-southeast-1"
+  default     = "us-east-1"
 }
 
 variable "project_name" {
@@ -11,9 +11,9 @@ variable "project_name" {
 }
 
 variable "environment" {
-  description = "Environment name (dev or prod)"
+  description = "Deployment environment name (Production)"
   type        = string
-  default     = "dev"
+  default     = "prod"
 }
 
 variable "enable_private_ecr" {
@@ -35,13 +35,25 @@ variable "waf_rate_limit" {
 }
 
 variable "domain_name" {
-  description = "Optional domain name for ACM TLS certificate & Route 53 (leave empty for HTTP lab mode)"
+  description = "Optional domain name for ACM TLS certificate (leave empty for HTTP lab mode)"
   type        = string
   default     = ""
 }
 
+variable "certificate_arn" {
+  description = "Existing ACM Certificate ARN (when set, skips creating a new ACM certificate)"
+  type        = string
+  default     = ""
+}
+
+variable "create_route53_zone" {
+  description = "Create a new Route 53 Hosted Zone and auto-validate ACM DNS records (false = external DNS, zero Hosted Zone fee)"
+  type        = bool
+  default     = false
+}
+
 variable "route53_zone_name" {
-  description = "Route 53 hosted zone name (required if domain_name is set)"
+  description = "Optional Route 53 hosted zone name (used only if create_route53_zone = true or referencing an existing hosted zone)"
   type        = string
   default     = ""
 }

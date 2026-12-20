@@ -15,9 +15,49 @@ spec:
     targetRevision: 67.4.0
     helm:
       valuesObject:
+        prometheusOperator:
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 200m
+              memory: 256Mi
+        alertmanager:
+          alertmanagerSpec:
+            resources:
+              requests:
+                cpu: 25m
+                memory: 64Mi
+              limits:
+                cpu: 100m
+                memory: 128Mi
+        kube-state-metrics:
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+        prometheus-node-exporter:
+          resources:
+            requests:
+              cpu: 20m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
         prometheus:
           prometheusSpec:
             retention: 7d
+            resources:
+              requests:
+                cpu: 150m
+                memory: 512Mi
+              limits:
+                cpu: 500m
+                memory: 1Gi
             storageSpec:
               volumeClaimTemplate:
                 spec:
@@ -27,10 +67,26 @@ spec:
                     requests:
                       storage: 20Gi
         grafana:
+          service:
+            type: ClusterIP
           persistence:
             enabled: true
             storageClassName: gp3
             size: 5Gi
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 300m
+              memory: 512Mi
+          additionalDataSources:
+            - name: Loki
+              type: loki
+              access: proxy
+              url: http://loki.monitoring.svc.cluster.local:3100
+              jsonData:
+                maxLines: 1000
   destination:
     server: https://kubernetes.default.svc
     namespace: monitoring

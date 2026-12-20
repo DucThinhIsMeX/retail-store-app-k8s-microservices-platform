@@ -365,11 +365,11 @@ resource "aws_eks_pod_identity_association" "karpenter" {
   role_arn        = aws_iam_role.karpenter_controller[0].arn
 }
 
-# 7. Loki S3 Bucket + Pod Identity
+# 7. Loki S3 Bucket + Pod Identity (when use_lab_role = true, create Loki S3 bucket via AWS CLI to bypass GetBucketObjectLockConfiguration)
 resource "aws_s3_bucket" "loki" {
   count         = var.use_lab_role ? 0 : 1
   bucket        = "${local.name_prefix}-loki-logs-${data.aws_caller_identity.current.account_id}"
-  force_destroy = var.environment == "dev" ? true : false
+  force_destroy = true
 }
 
 resource "aws_s3_bucket_server_side_encryption_configuration" "loki" {
@@ -392,6 +392,48 @@ resource "aws_s3_bucket_public_access_block" "loki" {
   block_public_policy     = true
   ignore_public_acls      = true
   restrict_public_buckets = true
+}
+
+resource "aws_s3_bucket_policy" "loki_tls_only" {
+  count  = var.use_lab_role ? 0 : 1
+  bucket = aws_s3_bucket.loki[0].id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "DenyInsecureTransport"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "s3:*"
+        Resource = [
+          aws_s3_bucket.loki[0].arn,
+          "${aws_s3_bucket.loki[0].arn}/*"
+        ]
+        Condition = {
+          Bool = {
+            "aws:SecureTransport" = "false"
+          }
+        }
+      }
+    ]
+  })
+}
+
+resource "aws_s3_bucket_lifecycle_configuration" "loki" {
+  count  = var.use_lab_role ? 0 : 1
+  bucket = aws_s3_bucket.loki[0].id
+
+  rule {
+    id     = "expire-loki-logs"
+    status = "Enabled"
+
+    filter {}
+
+    expiration {
+      days = 30
+    }
+  }
 }
 
 resource "aws_iam_role" "loki_pod" {
@@ -417,8 +459,8 @@ resource "aws_iam_role_policy" "loki_pod" {
           "s3:DeleteObject"
         ]
         Resource = [
-          aws_s3_bucket.loki[0].arn,
-          "${aws_s3_bucket.loki[0].arn}/*"
+          "arn:aws:s3:::${local.name_prefix}-loki-logs-${data.aws_caller_identity.current.account_id}",
+          "arn:aws:s3:::${local.name_prefix}-loki-logs-${data.aws_caller_identity.current.account_id}/*"
         ]
       },
       {

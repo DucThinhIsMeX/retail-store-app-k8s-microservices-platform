@@ -1,7 +1,7 @@
 variable "aws_region" {
   description = "AWS region"
   type        = string
-  default     = "ap-southeast-1"
+  default     = "us-east-1"
 }
 
 variable "project_name" {
@@ -11,9 +11,9 @@ variable "project_name" {
 }
 
 variable "environment" {
-  description = "Environment name (dev or prod)"
+  description = "Deployment environment name (Production)"
   type        = string
-  default     = "dev"
+  default     = "prod"
 }
 
 variable "vpc_cidr" {
@@ -47,31 +47,31 @@ variable "isolated_data_subnet_cidrs" {
 }
 
 variable "single_nat_gateway" {
-  description = "Use a single NAT Gateway (true for dev cost-saving, false for 2-AZ HA prod)"
+  description = "Use a single NAT Gateway (false = 2 NAT Gateways across 2 AZs for Production HA)"
   type        = bool
-  default     = true
+  default     = false
 }
 
 variable "enable_interface_endpoints" {
   description = "Create VPC Interface Endpoints (ecr.api, ecr.dkr, sts, secretsmanager, sqs)"
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "flow_log_retention_days" {
   description = "CloudWatch Log Group retention in days for VPC Flow Logs"
   type        = number
-  default     = 14
+  default     = 30
 }
 
 variable "use_lab_role" {
-  description = "Use pre-existing IAM LabRole (for AWS Academy Learner Lab)"
+  description = "Use pre-existing IAM role for restricted accounts"
   type        = bool
   default     = false
 }
 
 variable "lab_role_arn" {
-  description = "ARN of pre-existing IAM LabRole when use_lab_role is true"
+  description = "ARN of pre-existing IAM role when use_lab_role is true"
   type        = string
   default     = ""
 }

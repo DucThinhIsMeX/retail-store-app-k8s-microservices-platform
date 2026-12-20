@@ -3,17 +3,20 @@ kind: EC2NodeClass
 metadata:
   name: default
 spec:
+  # Pin validated EKS 1.36 AL2023 AMI IDs (ARM64 Graviton + AMD64) per region to prevent
+  # unreviewed automatic AMI drift in production. Resolve current IDs before apply via:
+  #   aws ssm get-parameter --name /aws/service/eks/optimized-ami/1.36/amazon-linux-2023/arm64/standard/recommended/image_id --query Parameter.Value --output text
+  #   aws ssm get-parameter --name /aws/service/eks/optimized-ami/1.36/amazon-linux-2023/x86_64/standard/recommended/image_id --query Parameter.Value --output text
   amiSelectorTerms:
-    - alias: al2023@latest
-  # AWS Academy Learner Lab uses pre-existing LabInstanceProfile (cannot iam:CreateInstanceProfile).
-  # On standard AWS accounts, replace instanceProfile with: role: retail-store-dev-eks-karpenter-node-role
-  instanceProfile: LabInstanceProfile
+    - id: <PINNED_AL2023_ARM64_AMI_ID>
+    - id: <PINNED_AL2023_AMD64_AMI_ID>
+  role: retail-store-prod-eks-karpenter-node-role
   subnetSelectorTerms:
     - tags:
-        karpenter.sh/discovery: retail-store-dev-eks
+        karpenter.sh/discovery: retail-store-prod-eks
   securityGroupSelectorTerms:
     - tags:
-        karpenter.sh/discovery: retail-store-dev-eks
+        karpenter.sh/discovery: retail-store-prod-eks
   blockDeviceMappings:
     - deviceName: /dev/xvda
       ebs:
@@ -24,5 +27,5 @@ spec:
   metadataOptions:
     httpEndpoint: enabled
     httpProtocolIPv6: disabled
-    httpPutResponseHopLimit: 2
+    httpPutResponseHopLimit: 1
     httpTokens: required

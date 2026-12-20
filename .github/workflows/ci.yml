@@ -34,8 +34,8 @@ jobs:
             terraform -chdir="iac/${layer}" validate
           done
 
-  gitops-validate:
-    name: Kustomize & Trivy IaC Scan
+  gitops-and-security-validate:
+    name: Kustomize, kubeconform, Trivy & Shell Check
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -44,21 +44,61 @@ jobs:
       - name: Setup kubectl
         uses: azure/setup-kubectl@v4
 
-      - name: Render Kustomize Manifests
-        run: |
-          kubectl kustomize gitops/bootstrap > /dev/null
-          kubectl kustomize gitops/infrastructure > /dev/null
-          kubectl kustomize gitops/apps/retail-store > /dev/null
-          kubectl kustomize gitops/optional/aiops-guardian > /dev/null
+      - name: Setup Helm
+        uses: azure/setup-helm@v4
 
-      - name: Run Trivy Config Scan
-        uses: aquasecurity/trivy-action@0.29.0
+      - name: Install kubeconform
+        run: |
+          curl -fsSL https://github.com/yannh/kubeconform/releases/latest/download/kubeconform-linux-amd64.tar.gz \
+            | tar xz -C /usr/local/bin kubeconform
+          kubeconform -v
+
+      - name: Validate Kustomize & kubeconform
+        run: |
+          for dir in \
+            gitops/bootstrap \
+            gitops/infrastructure \
+            gitops/apps/retail-store; do
+            echo "=== Validating ${dir} ==="
+            kubectl kustomize "${dir}" | kubeconform -strict -ignore-missing-schemas -summary
+          done
+
+      - name: Validate Loki & Alloy Helm Values
+        run: |
+          helm repo add grafana-community https://grafana-community.github.io/helm-charts
+          helm repo add grafana https://grafana.github.io/helm-charts
+          helm repo update
+          helm template loki grafana-community/loki --version 22.6.0 -n monitoring \
+            -f gitops/infrastructure/observability/loki-values.yaml \
+            | kubeconform -strict -ignore-missing-schemas -summary
+          helm template alloy grafana/alloy --version 1.17.0 -n monitoring \
+            -f gitops/infrastructure/observability/alloy-values.yaml \
+            | kubeconform -strict -ignore-missing-schemas -summary
+
+      - name: Trivy Config Scan (iac)
+        uses: aquasecurity/trivy-action@v0.35.0
         with:
           scan-type: config
-          scan-ref: .
+          scan-ref: iac
           format: table
-          exit-code: "0"
+          exit-code: "1"
           severity: HIGH,CRITICAL
+          trivyignores: .trivyignore
+
+      - name: Trivy Config Scan (gitops)
+        uses: aquasecurity/trivy-action@v0.35.0
+        with:
+          scan-type: config
+          scan-ref: gitops
+          format: table
+          exit-code: "1"
+          severity: HIGH,CRITICAL
+
+      - name: Shell Script Syntax Check
+        run: |
+          for s in scripts/*.sh; do
+            bash -n "$s"
+          done
 
   # Example OIDC job for updating GitOps image tags (no static AWS keys)
   aws-oidc-verify:

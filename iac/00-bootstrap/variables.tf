@@ -1,7 +1,7 @@
 variable "aws_region" {
   description = "AWS region for the remote state bucket"
   type        = string
-  default     = "ap-southeast-1"
+  default     = "us-east-1"
 }
 
 variable "project_name" {
@@ -11,7 +11,7 @@ variable "project_name" {
 }
 
 variable "environment" {
-  description = "Environment name (dev or prod)"
+  description = "Deployment environment name (Production)"
   type        = string
-  default     = "dev"
+  default     = "prod"
 }

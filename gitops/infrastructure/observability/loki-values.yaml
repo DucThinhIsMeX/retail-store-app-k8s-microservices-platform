@@ -1,16 +1,19 @@
-# Helm values for grafana/loki (S3 backend + EKS Pod Identity)
+# Helm values for grafana-community/loki 22.6.0 (App 3.7.11)
+# Mode: SingleBinary + TSDB v13 + S3 via VPC Gateway Endpoint
 deploymentMode: SingleBinary
 loki:
   auth_enabled: false
   commonConfig:
     replication_factor: 1
+  limits_config:
+    retention_period: 168h
   storage:
     type: s3
     bucketNames:
-      chunks: retail-store-dev-loki-logs-<ACCOUNT_ID>
-      ruler: retail-store-dev-loki-logs-<ACCOUNT_ID>
+      chunks: retail-store-prod-loki-logs-302913438297
+      ruler: retail-store-prod-loki-logs-302913438297
     s3:
-      region: ap-southeast-1
+      region: us-east-1
   schemaConfig:
     configs:
       - from: "2025-01-01"
@@ -25,6 +28,30 @@ serviceAccount:
   name: loki
 singleBinary:
   replicas: 1
+  sidecar: false
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 300m
+      memory: 512Mi
   persistence:
     storageClass: gp3
     size: 10Gi
+read:
+  replicas: 0
+write:
+  replicas: 0
+backend:
+  replicas: 0
+gateway:
+  enabled: false
+chunksCache:
+  enabled: false
+resultsCache:
+  enabled: false
+lokiCanary:
+  enabled: false
+test:
+  enabled: false

@@ -2,7 +2,8 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
 resources:
-  # Enable Karpenter CRs when Karpenter controller is active (standard AWS accounts):
+  # Karpenter CRs disabled when using App Managed Node Group (use_lab_role = true);
+  # enable for standard IAM accounts:
   # - karpenter-ec2nodeclass.yaml
   # - karpenter-nodepool.yaml
   - cluster-secret-store.yaml

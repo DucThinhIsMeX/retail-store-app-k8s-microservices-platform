@@ -78,6 +78,7 @@ resource "aws_eks_cluster" "main" {
     subnet_ids              = local.private_app_subnet_ids
     endpoint_private_access = true
     endpoint_public_access  = true
+    public_access_cidrs     = var.eks_public_access_cidrs
   }
 
   access_config {
@@ -117,7 +118,7 @@ resource "aws_ec2_tag" "cluster_sg_karpenter" {
   value       = local.cluster_name
 }
 
-# --- EKS Access Entries (API mode, no aws-auth ConfigMap) ---
+# --- EKS Access Entries (API mode) ---
 resource "aws_eks_access_entry" "admin" {
   count         = var.use_lab_role ? 0 : 1
   cluster_name  = aws_eks_cluster.main.name
@@ -175,6 +176,16 @@ resource "aws_iam_role_policy_attachment" "system_node_ecr" {
   role       = aws_iam_role.system_nodes[0].name
 }
 
+resource "aws_launch_template" "system_nodes" {
+  name_prefix = "${local.name_prefix}-system-"
+
+  metadata_options {
+    http_endpoint               = "enabled"
+    http_tokens                 = "required"
+    http_put_response_hop_limit = var.use_lab_role ? 2 : 1
+  }
+}
+
 resource "aws_eks_node_group" "system" {
   cluster_name    = aws_eks_cluster.main.name
   node_group_name = "${local.name_prefix}-system"
@@ -183,6 +194,11 @@ resource "aws_eks_node_group" "system" {
   ami_type        = "AL2023_x86_64_STANDARD"
   capacity_type   = "ON_DEMAND"
   instance_types  = var.eks_node_instance_types
+
+  launch_template {
+    id      = aws_launch_template.system_nodes.id
+    version = aws_launch_template.system_nodes.latest_version
+  }
 
   scaling_config {
     desired_size = var.eks_node_desired_size
@@ -211,27 +227,27 @@ resource "aws_eks_node_group" "system" {
   ]
 }
 
-# --- App Managed Node Group (AWS Academy LabRole fallback when Karpenter CreateFleet is restricted) ---
+# --- App Managed Node Group (4x t3.medium across 2 AZs when Karpenter fallback is active) ---
 resource "aws_launch_template" "app_nodes" {
-  count       = var.use_lab_role ? 1 : 0
+  count       = (var.enable_app_node_group || var.use_lab_role) ? 1 : 0
   name_prefix = "${local.name_prefix}-app-"
 
   metadata_options {
     http_endpoint               = "enabled"
     http_tokens                 = "required"
-    http_put_response_hop_limit = 2
+    http_put_response_hop_limit = var.use_lab_role ? 2 : 1
   }
 }
 
 resource "aws_eks_node_group" "app" {
-  count           = var.use_lab_role ? 1 : 0
+  count           = (var.enable_app_node_group || var.use_lab_role) ? 1 : 0
   cluster_name    = aws_eks_cluster.main.name
   node_group_name = "${local.name_prefix}-app"
-  node_role_arn   = var.lab_role_arn
+  node_role_arn   = var.use_lab_role ? var.lab_role_arn : aws_iam_role.system_nodes[0].arn
   subnet_ids      = local.private_app_subnet_ids
   ami_type        = "AL2023_x86_64_STANDARD"
   capacity_type   = "ON_DEMAND"
-  instance_types  = var.eks_node_instance_types
+  instance_types  = var.app_node_instance_types
 
   launch_template {
     id      = aws_launch_template.app_nodes[0].id
@@ -239,9 +255,9 @@ resource "aws_eks_node_group" "app" {
   }
 
   scaling_config {
-    desired_size = 2
-    min_size     = 2
-    max_size     = 4
+    desired_size = var.app_node_desired_size
+    min_size     = var.app_node_min_size
+    max_size     = var.app_node_max_size
   }
 
   update_config {
@@ -251,6 +267,12 @@ resource "aws_eks_node_group" "app" {
   labels = {
     workload = "app"
   }
+
+  depends_on = [
+    aws_iam_role_policy_attachment.system_node_worker,
+    aws_iam_role_policy_attachment.system_node_cni,
+    aws_iam_role_policy_attachment.system_node_ecr
+  ]
 }
 
 # --- Core EKS Add-ons ---

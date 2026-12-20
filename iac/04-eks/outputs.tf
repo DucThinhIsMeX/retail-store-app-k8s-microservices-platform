@@ -25,5 +25,5 @@ output "karpenter_interruption_queue_name" {
 
 output "loki_s3_bucket_name" {
   description = "S3 bucket name for Loki log storage"
-  value       = var.use_lab_role ? "" : aws_s3_bucket.loki[0].id
+  value       = "${local.name_prefix}-loki-logs-${data.aws_caller_identity.current.account_id}"
 }
