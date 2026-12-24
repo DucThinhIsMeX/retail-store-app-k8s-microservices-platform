@@ -54,8 +54,10 @@ spec:
               cpu: 300m
               memory: 512Mi
           persistence:
-            storageClass: gp3
-            size: 10Gi
+            enabled: false
+            dataVolumeParameters:
+              emptyDir:
+                sizeLimit: 2Gi
         read:
           replicas: 0
         write:
