@@ -18,7 +18,7 @@ spec:
         # Substitute vpcId from `terraform -chdir=iac/01-network output -raw vpc_id` before live sync
         clusterName: retail-store-prod-eks
         region: us-east-1
-        vpcId: <VPC_ID>
+        vpcId: vpc-03c6bc9de4d851cba
         serviceAccount:
           create: true
           name: aws-load-balancer-controller
