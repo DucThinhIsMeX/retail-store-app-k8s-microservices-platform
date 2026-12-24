@@ -70,9 +70,9 @@ jobs:
 
       - name: Validate Helm Values from ArgoCD Applications
         run: |
-          helm repo add grafana-community https://grafana-community.github.io/helm-charts
-          helm repo add grafana https://grafana.github.io/helm-charts
-          helm repo add autoscaler https://kubernetes.github.io/autoscaler
+          helm repo add grafana-community https://grafana-community.github.io/helm-charts # app-loki.yaml (chart: loki)
+          helm repo add grafana https://grafana.github.io/helm-charts                       # app-alloy.yaml (chart: alloy)
+          helm repo add autoscaler https://kubernetes.github.io/autoscaler                # app-cluster-autoscaler.yaml
           helm repo update
           awk '/^      valuesObject:/{f=1; next} f && /^  [^ ]/{exit} f{print substr($0, 9)}' gitops/bootstrap/app-loki.yaml \
             | helm template loki grafana-community/loki --version 22.6.0 -n monitoring -f - \
