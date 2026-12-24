@@ -1,7 +1,8 @@
 locals {
-  name_prefix  = "${var.project_name}-${var.environment}"
-  cluster_name = "${local.name_prefix}-eks"
-  nat_count    = var.single_nat_gateway ? 1 : length(var.availability_zones)
+  name_prefix            = "${var.project_name}-${var.environment}"
+  cluster_name           = "${local.name_prefix}-eks"
+  nat_count              = var.single_nat_gateway ? 1 : length(var.availability_zones)
+  effective_lab_role_arn = trimspace(var.lab_role_arn) != "" ? var.lab_role_arn : "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/LabRole"
 
   interface_endpoints = var.enable_interface_endpoints ? toset([
     "ecr.api",
@@ -11,6 +12,8 @@ locals {
     "sqs"
   ]) : toset([])
 }
+
+data "aws_caller_identity" "current" {}
 
 resource "aws_vpc" "main" {
   cidr_block           = var.vpc_cidr
@@ -275,7 +278,7 @@ resource "aws_flow_log" "main" {
   traffic_type         = "ALL"
   log_destination_type = "cloud-watch-logs"
   log_destination      = aws_cloudwatch_log_group.vpc_flow_logs.arn
-  iam_role_arn         = var.use_lab_role ? var.lab_role_arn : aws_iam_role.vpc_flow_logs[0].arn
+  iam_role_arn         = var.use_lab_role ? local.effective_lab_role_arn : aws_iam_role.vpc_flow_logs[0].arn
 
   tags = {
     Name = "${local.name_prefix}-flow-log"
