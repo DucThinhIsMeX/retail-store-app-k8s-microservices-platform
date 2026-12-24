@@ -6,8 +6,6 @@ resources:
   - app-eso.yaml
   - app-metrics-server.yaml
   - app-cluster-autoscaler.yaml
-  # Karpenter requires ec2:CreateFleet; disabled when per-AZ App Managed Node Groups (app-a & app-b) + Cluster Autoscaler are active:
-  # - app-karpenter.yaml
   - app-infrastructure-configs.yaml
   - app-observability.yaml
   - app-loki.yaml

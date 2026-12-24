@@ -112,13 +112,6 @@ resource "aws_eks_cluster" "main" {
   }
 }
 
-# Tag cluster primary security group for Karpenter discovery
-resource "aws_ec2_tag" "cluster_sg_karpenter" {
-  resource_id = aws_eks_cluster.main.vpc_config[0].cluster_security_group_id
-  key         = "karpenter.sh/discovery"
-  value       = local.cluster_name
-}
-
 # --- EKS Access Entries (API mode) ---
 resource "aws_eks_access_entry" "admin" {
   count         = var.use_lab_role ? 0 : 1

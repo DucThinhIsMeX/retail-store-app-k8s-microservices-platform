@@ -57,7 +57,6 @@ resource "aws_subnet" "private_app" {
     Name                                          = "${local.name_prefix}-private-app-${var.availability_zones[count.index]}"
     Tier                                          = "private-app"
     "kubernetes.io/role/internal-elb"             = "1"
-    "karpenter.sh/discovery"                      = local.cluster_name
     "kubernetes.io/cluster/${local.cluster_name}" = "shared"
   }
 }

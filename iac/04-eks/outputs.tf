@@ -13,16 +13,6 @@ output "cluster_certificate_authority_data" {
   value       = aws_eks_cluster.main.certificate_authority[0].data
 }
 
-output "karpenter_node_role_name" {
-  description = "IAM role name for Karpenter-provisioned EC2 nodes"
-  value       = var.use_lab_role ? "LabRole" : aws_iam_role.karpenter_node[0].name
-}
-
-output "karpenter_interruption_queue_name" {
-  description = "SQS interruption queue name for Karpenter"
-  value       = aws_sqs_queue.karpenter_interruption.name
-}
-
 output "system_node_group_name" {
   description = "System Managed Node Group name"
   value       = aws_eks_node_group.system.node_group_name
