@@ -197,7 +197,7 @@ flowchart TB
         subgraph Priv["Private App Subnets: 10.0.32.0/19 (AZ-a) | 10.0.64.0/19 (AZ-b)"]
             ENI["Cross-Account EKS ENIs<br/>kubelet :10250 & Control Plane traffic"]
             EKS_SYS["System Managed Node Group (2x t3.medium cố định, 1/AZ)<br/>Taint: CriticalAddonsOnly=true:NoSchedule<br/>Shared System Controllers: ArgoCD | LBC | ESO<br/>CoreDNS | Metrics Server | Cluster Autoscaler v1.36.2 | EBS CSI*"]
-            EKS_APP["App Node Groups tách AZ: app-a (1a: 2..3) & app-b (1b: 2..3)<br/>t3.medium, NodeConfig maxPods: 110<br/>5 Microservices (0 PVC) + PLG Stack (Prometheus, Grafana, Loki, Alloy)"]
+            EKS_APP["App Node Groups tách AZ: app-a (1a: 2..3) & app-b (1b: 2..3)<br/>t3.medium, NodeConfig maxPods: 110<br/>5 Microservices (0 PVC) + Toàn bộ PLG Stack (Prometheus 2x, Grafana stateless, Loki S3, Alloy)"]
         end
 
         subgraph Data["Isolated Data Subnets: 10.0.96.0/20 (AZ-a) | 10.0.112.0/20 (AZ-b) | Route: local only"]
@@ -233,7 +233,7 @@ flowchart TB
     class Client,DNS,WAF,ALB,EKS_CP,ENI,NAT1,NAT2,EKS_SYS,EKS_APP,MySQL,PG,Valkey,GW,IF,DDB,SQS,S3L,SM,CW solid;
 ```
 
-**Hình 3.1:** Kiến trúc tổng thể hạ tầng Production AWS Cloud-Native 2-AZ (`us-east-1`). EKS Control Plane (`1.36`) nằm trong AWS-Managed VPC kết nối qua cross-account ENIs vào Data Plane (`2` System + `4–6` App `t3.medium` tách `app-a`/`app-b`) trong VPC `10.0.0.0/16`, tách biệt CloudWatch Logs (Flow Logs + Control Plane Logs) với tầng PLG trong cụm. `*EBS CSI chỉ cấp PVC gp3 cho Prometheus (20Gi), Grafana (5Gi) và Loki TSDB (10Gi) — cả 5 microservices hoàn toàn phi trạng thái (0 PVC)`.
+**Hình 3.1:** Kiến trúc tổng thể hạ tầng Production AWS Cloud-Native 2-AZ (`us-east-1`). EKS Control Plane (`1.36`) nằm trong AWS-Managed VPC kết nối qua cross-account ENIs vào Data Plane (`2` System + `4–6` App `t3.medium` tách `app-a`/`app-b`) trong VPC `10.0.0.0/16`, tách biệt CloudWatch Logs (Flow Logs + Control Plane Logs) với tầng PLG chạy trên App Node Groups (`app-a`/`app-b`, không đặt trên `system` node do taint `CriticalAddonsOnly=true:NoSchedule`). `*EBS CSI chỉ cấp 2 PVC gp3 (2 × 20Gi) cho 2 replica Prometheus phân tán 2 AZ; Grafana chạy stateless với RDS PostgreSQL, Loki dùng emptyDir + S3, và cả 5 microservices dùng 0 PVC`.
 
 ### 3.2. Kiến trúc chi tiết ứng dụng `retail-store-sample-app` (`v1.6.3`) và ánh xạ dữ liệu
 
@@ -358,8 +358,8 @@ flowchart LR
     subgraph Secret["2. Luồng đồng bộ Secret (ESO)"]
         direction LR
         SM["AWS Secrets Manager<br/>(Mã hóa KMS data)"] --> ESO["External Secrets Operator<br/>ClusterSecretStore: aws-secrets-manager"]
-        ESO -->|"Tạo K8s Secret<br/>(Envelope KMS eks)"| K8SSEC["catalog-db-secret<br/>orders-db-secret<br/>checkout-valkey-secret"]
-        K8SSEC -->|"envFrom secretRef"| PODS["catalog, orders, checkout"]
+        ESO -->|"Tạo K8s Secret<br/>(Envelope KMS eks)"| K8SSEC["catalog-db-secret<br/>orders-db-secret<br/>checkout-valkey-secret<br/>grafana-db-secret"]
+        K8SSEC -->|"envFrom secretRef"| PODS["catalog, orders, checkout, grafana"]
     end
 
     subgraph IAM["3. Luồng IAM (Node Role thực tế vs Pod Identity tùy chọn)"]
@@ -372,11 +372,11 @@ flowchart LR
     class PIA opt;
 ```
 
-**Hình 4.2:** Mô hình phòng thủ nhiều lớp (Defense in Depth), HTTPS TLS 1.3 ACM, luồng Secret ESO và hai cơ chế cấp quyền IAM. Đối với `checkout-valkey-secret`, `ExternalSecret` ghép chuỗi `rediss://:{{ .auth_token }}@{{ .host }}:{{ .port }}` trực tiếp trước khi nạp vào pod `checkout`; quy tắc egress IMDS trong `NetworkPolicy` chỉ cấp cho `carts` và `orders`, không mở cho `ui`, `catalog` hay `checkout`.
+**Hình 4.2:** Mô hình phòng thủ nhiều lớp (Defense in Depth), HTTPS TLS 1.3 ACM, luồng Secret ESO và hai cơ chế cấp quyền IAM. Đối với `checkout-valkey-secret`, `ExternalSecret` ghép chuỗi `rediss://:{{ .auth_token }}@{{ .host }}:{{ .port }}` trực tiếp trước khi nạp vào pod `checkout`; đối với `grafana-db-secret`, `grafana-external-secret.yaml` đồng bộ từ secret `retail-store-prod/grafana/db` vào namespace `monitoring` (khởi tạo sẵn qua `00-monitoring-namespace.yaml`) kèm định dạng `GF_DATABASE_HOST={{ .host }}:{{ .port }}`. Quy tắc egress IMDS trong `NetworkPolicy` chỉ cấp cho `carts` và `orders`, không mở cho `ui`, `catalog` hay `checkout`.
 
 ### 4.3. Tầng Dữ liệu và Nhắn tin (`iac/03-data`)
 
-Tầng dữ liệu triển khai 5 thành phần lưu trữ tách biệt hoàn toàn theo từng microservice, đặt các cơ sở dữ liệu có cổng mạng riêng vào Isolated Data Subnets và sinh mật khẩu ngẫu nhiên 24–32 ký tự bằng `random_password` lưu tại Secrets Manager. Ở cấu hình `prod.tfvars`, RDS MySQL, RDS PostgreSQL và ElastiCache Valkey đều bật Multi-AZ kèm dự phòng tự động.
+Tầng dữ liệu triển khai 5 thành phần lưu trữ tách biệt hoàn toàn theo từng microservice, đặt các cơ sở dữ liệu có cổng mạng riêng vào Isolated Data Subnets và sinh 4 mật khẩu ngẫu nhiên 24–32 ký tự bằng `random_password` lưu tại Secrets Manager (`catalog/db`, `orders/db`, `checkout/valkey` và `grafana/db`). Ở cấu hình `prod.tfvars`, RDS MySQL, RDS PostgreSQL và ElastiCache Valkey đều bật Multi-AZ kèm dự phòng tự động. Riêng instance Multi-AZ RDS PostgreSQL `16` (`orders`) vừa phục vụ schema nghiệp vụ của dịch vụ `orders`, vừa chứa database và role riêng (`grafana`, bắt buộc `sslmode=require`) cho Grafana để tách trạng thái bảng điều khiển ra khỏi ổ EBS cục bộ; điểm đánh đổi có chủ đích là trạng thái Grafana sẽ phụ thuộc thêm vào tính sẵn sàng của cụm RDS `orders`.
 
 ```mermaid
 flowchart TB
@@ -450,7 +450,7 @@ flowchart TB
     class CP,ENI,SYS,S1,APPA,APPB,HA node;
 ```
 
-**Hình 4.4:** Phân tách AWS-Managed Control Plane, Data Plane (`System 2x t3.medium` cố định / `app-a` & `app-b` `2..3x t3.medium` kèm `Cluster Autoscaler v1.36.2`) và cơ chế HA cấp Pod. Nhãn taint `CriticalAddonsOnly=true:NoSchedule` bảo vệ **Shared System Controllers** khỏi workload ứng dụng (`*EBS CSI chỉ phục vụ PVC gp3 cho Prometheus 20Gi, Grafana 5Gi và Loki 10Gi — cả 5 microservices hoàn toàn stateless, dùng 0 PVC`). Toàn bộ 5 microservices đều gắn HPA `2..6`, còn `Cluster Autoscaler` xử lý tình huống pod `Pending` khi thiếu tài nguyên node.
+**Hình 4.4:** Phân tách AWS-Managed Control Plane, Data Plane (`System 2x t3.medium` cố định / `app-a` & `app-b` `2..3x t3.medium` kèm `Cluster Autoscaler v1.36.2`) và cơ chế HA cấp Pod. Nhãn taint `CriticalAddonsOnly=true:NoSchedule` bảo vệ **Shared System Controllers** khỏi workload ứng dụng và giám sát (toàn bộ stack PLG chạy trên `app-a`/`app-b`; `*EBS CSI chỉ cấp 2 PVC gp3 20Gi cho 2 replica Prometheus phân tán 2 AZ — cả 5 microservices, Grafana và Loki đều dùng 0 PVC`). Toàn bộ 5 microservices đều gắn HPA `2..6`, còn `Cluster Autoscaler` xử lý tình huống pod `Pending` khi thiếu tài nguyên node.
 
 ### 4.5. Cấu trúc IaC 6 tầng và Bàn giao GitOps ArgoCD (`iac/00`–`05`, `gitops/bootstrap/`)
 
@@ -479,7 +479,7 @@ flowchart LR
     end
 
     subgraph W2["sync-wave: 2 (Cấu hình & PLG Observability)"]
-        B1["infrastructure-configs<br/>(ClusterSecretStore)"]
+        B1["infrastructure-configs<br/>(NS monitoring, ClusterSecretStore, Grafana Secret)"]
         B2["observability-prometheus<br/>(kube-prometheus-stack 67.4.0)"]
         B3["observability-loki<br/>(grafana-community/loki 22.6.0)"]
         B4["observability-alloy<br/>(grafana/alloy 1.17.0)"]
@@ -519,7 +519,10 @@ flowchart LR
 
 **Hình 4.6:** Quy trình kiểm tra tĩnh CI (`.github/workflows/ci.yml`) và vòng lặp đồng bộ GitOps. Nếu có thao tác chỉnh sửa trực tiếp tài nguyên Kubernetes bằng tay trên cụm gây sai lệch (drift) so với nhánh `main`, chính sách `selfHeal: true` của ArgoCD tự động đưa trạng thái cụm quay về đúng manifest trong Git.
 
-Về giám sát vận hành, kiến trúc sử dụng trọn bộ **PLG (Prometheus – Loki – Grafana)** ngay trong `gitops/bootstrap/`: `kube-prometheus-stack` (`67.4.0`) thu thập chỉ số và bổ sung `additionalDataSources` trỏ về `http://observability-loki.monitoring.svc.cluster.local:3100`; `app-loki.yaml` dùng chart OSS `grafana-community/loki` (`22.6.0`, Loki `3.7.11`) ở chế độ `SingleBinary` (`TSDB v13`) đẩy chunk/index lên Amazon S3 qua VPC Gateway Endpoint; `app-alloy.yaml` triển khai `Grafana Alloy` (`1.17.0`, thay thế Promtail đã EOL từ 02/03/2026) dạng `DaemonSet` (gắn `emptyDir` cho `/tmp` kèm `readOnlyRootFilesystem: true`) thu thập log container theo từng node qua Kubernetes API (không mount `hostPath` đặc quyền) với RBAC tối thiểu (`pods`, `pods/log`, `namespaces`).
+Về giám sát vận hành, kiến trúc sử dụng trọn bộ **PLG (Prometheus – Loki – Grafana)** ngay trong `gitops/bootstrap/`, chạy hoàn toàn trên **App Node Groups** (`app-a`/`app-b`, không đặt trên `system` node do taint `CriticalAddonsOnly=true:NoSchedule`) và được thiết kế chịu lỗi mất 1 AZ:
+- **Prometheus (`kube-prometheus-stack 67.4.0`):** Cấu hình `replicas: 2` kết hợp `podAntiAffinity: "hard"` theo khóa `topology.kubernetes.io/zone` để ép mỗi pod nằm trên một AZ khác nhau (`us-east-1a` và `us-east-1b`), gắn `2 × 20Gi` EBS `gp3` độc lập, `retention: 7d`, `retentionSize: 15GB`, `requests: 150m CPU / 512Mi RAM` và `limits: 500m CPU / 1Gi RAM`.
+- **Grafana (`ClusterIP`):** Cấu hình phi trạng thái (`persistence.enabled: false`, dùng `emptyDir` cho thư mục tạm), kết nối tới database và user riêng `grafana` trên **Multi-AZ RDS PostgreSQL `orders`** (`ssl_mode: require`) thông qua `envFromSecret: grafana-db-secret` (đồng bộ từ Secrets Manager bằng ESO `grafana-external-secret.yaml`), nạp sẵn 3 datasource (`Prometheus`, `Loki` trỏ `http://observability-loki.monitoring.svc.cluster.local:3100`, `Alertmanager`) và 28 dashboard. Đánh đổi: trạng thái Grafana phụ thuộc thêm vào cụm RDS `orders`.
+- **Loki (`grafana-community/loki 22.6.0` / Loki `3.7.11`) & Grafana Alloy (`1.17.0`):** `app-loki.yaml` chạy `SingleBinary` (`TSDB v13`, `replicas: 1`) đẩy chunk và index dài hạn lên Amazon S3 qua VPC Gateway Endpoint, đồng thời cấu hình `singleBinary.persistence.enabled: false` + `dataVolumeParameters.emptyDir.sizeLimit: 2Gi` gắn `/var/loki` để không bị ghim cứng vào một AZ (đánh đổi: nếu AZ/pod chứa Loki sập đột ngột trước khi kịp flush lên S3, có thể mất một đoạn log đệm ngắn). `app-alloy.yaml` triển khai `Grafana Alloy` (thay thế Promtail đã EOL từ 02/03/2026) dạng `DaemonSet` (gắn `emptyDir` cho `/tmp` kèm `readOnlyRootFilesystem: true`) thu thập log container qua Kubernetes API với RBAC tối thiểu (`pods`, `pods/log`, `namespaces`). **`Alertmanager`** chạy `1` replica kèm `emptyDir` (không dùng PVC).
 
 ```mermaid
 flowchart LR
@@ -530,27 +533,29 @@ flowchart LR
         Nodes["Worker Nodes (node-exporter)<br/>& K8s API (kube-state-metrics, pods/log)"]
     end
 
-    subgraph Deployed["PLG Stack trong gitops/bootstrap/ (sync-wave: 2)"]
-        Prom["Prometheus (67.4.0)<br/>PVC 20Gi gp3 | Retention 7d"]
-        AM["Alertmanager<br/>Xử lý cảnh báo"]
+    subgraph Deployed["PLG Stack trên App Node Groups app-a/app-b (sync-wave: 2)"]
+        Prom["Prometheus 2 replicas (1/AZ)<br/>podAntiAffinity hard | 2x 20Gi gp3 | limits 500m/1Gi"]
+        AM["Alertmanager (1 replica, emptyDir)<br/>Xử lý cảnh báo"]
         Alloy["Grafana Alloy (1.17.0 DaemonSet)<br/>Minimal RBAC + /tmp emptyDir"]
-        Loki["observability-loki (22.6.0 / 3.7.11)<br/>SingleBinary TSDB v13 + PVC 10Gi gp3"]
+        Loki["observability-loki (22.6.0 / 3.7.11)<br/>SingleBinary TSDB v13 + emptyDir 2Gi (/var/loki)"]
         S3["Amazon S3 Loki Bucket<br/>(Gateway VPCE + KMS SSE)"]
-        Graf["Grafana (ClusterIP)<br/>PVC 5Gi gp3 | Datasource: Prom + Loki"]
+        RDS_G["Multi-AZ RDS PostgreSQL orders<br/>db: grafana (ssl_mode: require)"]
+        Graf["Grafana (ClusterIP, Stateless emptyDir)<br/>grafana-db-secret (ESO) | Prom + Loki"]
         Prom --> AM
         Prom --> Graf
         Alloy -->|"Push :3100<br/>observability-loki"| Loki
         Loki --> S3
         Loki -->|"Query :3100"| Graf
+        Graf <-->|"TCP :5432 TLS"| RDS_G
     end
 
     Pods & Nodes -->|"Scrape Metrics"| Prom
     Pods -->|"K8s API pods/log"| Alloy
 
-    class Pods,Nodes,Prom,AM,Alloy,Loki,S3,Graf active;
+    class Pods,Nodes,Prom,AM,Alloy,Loki,S3,RDS_G,Graf active;
 ```
 
-**Hình 4.7:** Kiến trúc thu thập dữ liệu quan sát **PLG (`Prometheus + Loki S3 + Grafana Alloy`)**. Toàn bộ chỉ số hệ thống lưu tại EBS `gp3` (Prometheus 20Gi, Grafana 5Gi), log ứng dụng thu qua Grafana Alloy → Loki TSDB v13 → Amazon S3 (Gateway Endpoint miễn phí), hoàn toàn tách biệt với CloudWatch Logs (chỉ thu VPC Flow Logs và EKS Control Plane Logs).
+**Hình 4.7:** Kiến trúc thu thập dữ liệu quan sát **PLG (`Prometheus + Loki S3 + Grafana Alloy`)** chịu lỗi 1 AZ trên App Node Groups (`app-a`/`app-b`). Prometheus chạy `2` replica trên 2 AZ (`2 × 20Gi gp3`), Grafana lưu trạng thái trên Multi-AZ RDS PostgreSQL (`grafana`), còn log thu qua Grafana Alloy → Loki (`emptyDir 2Gi`) → Amazon S3 (Gateway Endpoint miễn phí), tách biệt hoàn toàn với CloudWatch Logs (chỉ thu VPC Flow Logs và EKS Control Plane Logs).
 
 ---
 
@@ -568,11 +573,11 @@ Các con số dưới đây là **ước tính tham khảo** cho 730 giờ chạ
 | Worker Nodes (System + App) | `6 × t3.medium` cơ sở (`2` System + `4` App qua `app-a`/`app-b`; mỗi node `t3.medium` tăng thêm khi scale ~\$30/tháng, tối đa `8` nodes) | ~\$180 *(cơ sở `6` node)* |
 | RDS MySQL + RDS PostgreSQL | 2 × `db.t4g.small` Multi-AZ | ~\$96 |
 | ElastiCache for Valkey | 2 × `cache.t4g.small` Multi-AZ (`automatic_failover=true`) | ~\$46 |
-| EBS `gp3` + S3 Loki | 35 GiB EBS `gp3` (Prometheus 20Gi, Grafana 5Gi, Loki 10Gi) + S3 bucket | ~\$5–\$8 |
-| ALB + WAFv2 + SQS + DynamoDB + CloudWatch Logs | Flow Logs (30d) + Control Plane Logs (30d) + ACM (`\$0`) | ~\$30–\$45 |
-| **Tổng ước tính (nếu chạy 24/7 ở mức `6` node)** | | **~\$568 – \$586 / tháng** |
+| EBS `gp3` + S3 Loki | 40 GiB EBS `gp3` (2 × 20Gi cho 2 replica Prometheus; ~\$3.20 ở đơn giá `\$0.08/GB-tháng`) + S3 bucket | ~\$5–\$8 |
+| ALB + WAFv2 + SQS + DynamoDB + Secrets Manager + CloudWatch Logs | 4 secrets Secrets Manager (`catalog/db`, `orders/db`, `checkout/valkey`, `grafana/db`: ~\$1.60) + Flow/Control Plane Logs (30d) + ACM (`\$0`) | ~\$30–\$45 |
+| **Tổng ước tính (nếu chạy 24/7 ở mức `6` node)** | *(tăng ~\$0.80/tháng so với mức cũ gồm +\$0.40 cho +5Gi `gp3` và +\$0.40 cho 1 secret `grafana/db`)* | **~\$569 – \$587 / tháng** |
 
-Bảng trên tách rạch ròi ba kênh lưu trữ dữ liệu vận hành: (1) **AWS CloudWatch Logs** chỉ thu VPC Flow Logs và 5 luồng EKS Control Plane Logs bên ngoài cụm; (2) **Amazon EBS `gp3`** gắn PVC đơn AZ phục vụ TSDB cục bộ của Prometheus (`20Gi`), Grafana (`5Gi`) và chỉ mục ngắn hạn của Loki (`10Gi`); (3) **Amazon S3 (`retail-store-prod-loki-logs-<ACCOUNT_ID>`)** lưu trữ chunk/index log ứng dụng từ Grafana Alloy qua S3 Gateway VPC Endpoint miễn phí.
+Bảng trên tách rạch ròi ba kênh lưu trữ dữ liệu vận hành: (1) **AWS CloudWatch Logs** chỉ thu VPC Flow Logs và 5 luồng EKS Control Plane Logs bên ngoài cụm; (2) **Amazon EBS `gp3`** gắn 2 PVC độc lập theo 2 AZ (`2 × 20Gi`) phục vụ TSDB cục bộ của 2 replica Prometheus (trong khi Grafana dùng `emptyDir` kết nối RDS PostgreSQL `orders`, còn Loki dùng `emptyDir` `2Gi` kết nối S3); (3) **Amazon S3 (`retail-store-prod-loki-logs-<ACCOUNT_ID>`)** lưu trữ chunk/index log ứng dụng từ Grafana Alloy qua S3 Gateway VPC Endpoint miễn phí.
 
 ### 5.2. Lưu ý cấu hình và xử lý sự cố kỹ thuật khi triển khai
 
@@ -582,11 +587,12 @@ Bảng dưới đây tổng hợp các điểm kỹ thuật quan trọng cần l
 | :--- | :--- | :--- | :--- |
 | 1 | `Grafana Alloy` (`readOnlyRootFilesystem: true`) & tên Service Loki | Container Alloy cần ghi trạng thái cục bộ vào `/tmp/alloy`, đồng thời ArgoCD Application `observability-loki` tạo Kubernetes Service tên `observability-loki` (không phải `loki`) | Gắn `controller.volumes.extra` (`emptyDir: {}`) + `alloy.mounts.extra` (`/tmp`) trong `app-alloy.yaml`, và trỏ đồng nhất URL đẩy/truy vấn về `http://observability-loki.monitoring.svc.cluster.local:3100`. |
 | 2 | ArgoCD `7.7.16` (`v2.13.3`) so sánh schema Kubernetes `1.36` | Kubernetes `1.36` bổ sung `.status.terminatingReplicas` trên `Deployment`, gây lỗi structured-merge diff (`ComparisonError`) khi ArgoCD `v2.13.3` dùng schema nội bộ để so sánh | Bật `ServerSideDiff=true` trong `syncOptions` kèm annotation `argocd.argoproj.io/compare-options: ServerSideDiff=true` trên `app-observability.yaml` / `app-loki.yaml` để so sánh trực tiếp qua dry-run API server `1.36` (hoặc nâng cấp ArgoCD lên `2.14+/3.x` ở giai đoạn tiếp theo). |
-| 3 | Phân biệt lưu trữ AZ-local (`gp3`) với workload ứng dụng | Prometheus (`20Gi`), Grafana (`5Gi`) và Loki TSDB (`10Gi`) dùng `StorageClass gp3` (`WaitForFirstConsumer`, RWO gắn theo 1 AZ), khác với 5 microservices `retail-store` (`0 PVC`) | Tách toàn bộ dữ liệu ứng dụng ra RDS/Valkey/DynamoDB/SQS để các pod nghiệp vụ chuyển AZ tự do; giữ ghi chú hạn chế đơn AZ của Prometheus/Grafana/Loki TSDB tại Mục 6.2. |
+| 3 | Phân biệt lưu trữ AZ-local (`gp3`) với workload ứng dụng | Prometheus (`2 × 20Gi` trên 2 AZ nhờ `podAntiAffinity: hard`), Grafana (`emptyDir` + RDS PG), Loki (`emptyDir 2Gi` + S3), và 5 microservices `retail-store` (`0 PVC`) | Tách toàn bộ dữ liệu ứng dụng lẫn trạng thái Grafana/Loki ra dịch vụ AWS Managed để mọi pod ứng dụng, Grafana và Loki đều tự chuyển AZ không cần gắn lại EBS PVC. |
 | 4 | Chuỗi DSN MySQL của `catalog` (Go) | Mã nguồn `src/catalog/repository/repository.go` (`v1.6.3`) nối mật khẩu bằng `fmt.Sprintf` không URL-encode | Đặt `special = false` (`24` ký tự chữ-số) cho `random_password.catalog_db` trong `iac/03-data/main.tf` và bật `apply_immediately = true`. |
 | 5 | Bổ sung quy tắc WAFv2 & `metrics-server` cho HPA | Bộ rule mặc định chưa bao phủ đầy đủ SQL Injection; cụm EKS cần `metrics-server` để HPA đọc `% CPU` | Bổ sung `AWSManagedRulesSQLiRuleSet` (`priority 25`) trong `02-security-edge/main.tf` và triển khai `app-metrics-server.yaml` (`3.12.2`) tại `sync-wave: 1`. |
 | 6 | Đồng bộ `.terraform.lock.hcl` & Trivy trên GitHub Actions CI | Runner `ubuntu-latest` cần đủ hash `zh:` đa nền tảng trong `.terraform.lock.hcl` và phiên bản action `aquasecurity/trivy-action@v0.35.0` | Khóa đủ hash `linux_amd64` + `windows_amd64` cho toàn bộ 6 tầng, cấu hình `.trivyignore` ghi rõ lý do cho 2 ngoại lệ có chủ đích `AWS-0040`/`AWS-0041`. |
 | 7 | Chứng chỉ webhook AWS Load Balancer Controller khi bootstrap ArgoCD | Khi cài LBC `v2.11.0` bằng ArgoCD không kèm `cert-manager`, `helm template` tái sinh self-signed TLS secret khiến pod LBC đang chạy tạm lệch `caBundle` của webhook | Khởi động lại deployment `aws-load-balancer-controller` một lần sau lần sync ArgoCD đầu tiên để pod nạp chứng chỉ TLS mới nhất từ Secret. |
+| 8 | Chuyển đổi Loki/Grafana từ PVC sang `emptyDir` dưới `ServerSideDiff=true` | Trên cụm đang chạy, `StatefulSet.spec.volumeClaimTemplates` của Loki là bất biến và SSA `ServerSideDiff` báo `ComparisonError` khi volume `storage` trên Deployment Grafana đổi kiểu từ `persistentVolumeClaim` sang `emptyDir` | Xóa `sts/observability-loki` và `deploy/observability-prometheus-grafana` một lần sau khi ArgoCD đã nạp commit mới để tái tạo workload sạch theo spec `emptyDir`. |
 
 ---
 
@@ -595,17 +601,18 @@ Bảng dưới đây tổng hợp các điểm kỹ thuật quan trọng cần l
 ### 6.1. Đối chiếu kết quả đạt được với mục tiêu đề ra
 - **Mục tiêu 1 (IaC Production 2-AZ đồng nhất):** Hoàn thành 6 lớp Terraform chuẩn hóa qua `iac/envs/prod.tfvars` (`us-east-1`, hỗ trợ chuyển `ap-southeast-1`), dùng placeholder cho tài nguyên phụ thuộc từng lần deploy (VPC ID, ACM/WAF ARN, Account ID) và khóa `.terraform.lock.hcl` đa nền tảng cho CI.
 - **Mục tiêu 2 (Ứng dụng phi trạng thái & bảo mật đa tầng):** Đóng gói trọn bộ **5/5 microservices** `retail-store-sample-app` (`v1.6.3`) với `HPA` (`min: 2, max: 6` cho cả 5 service), `PDB` (`minAvailable: 1`), `TopologySpread`, `PSS restricted`, `NetworkPolicy`, HTTPS TLS 1.3 (ACM + ClouDNS CNAME) và AWS WAFv2 (`Common`, `KnownBadInputs`, `SQLi`, `RateLimit 2000`).
-- **Mục tiêu 3 (GitOps & PLG Observability):** Thiết lập ArgoCD App-of-Apps điều phối `aws-load-balancer-controller` (`1.11.0`), `external-secrets` (`0.12.1`), `metrics-server` (`3.12.2`), `cluster-autoscaler` (`9.61.0` / `v1.36.2`) trên cụm tách AZ `app-a`/`app-b` (`NodeConfig maxPods: 110`), cùng stack PLG (`kube-prometheus-stack 67.4.0` + `grafana-community/loki 22.6.0` S3 + `grafana/alloy 1.17.0`).
+- **Mục tiêu 3 (GitOps & PLG Observability):** Thiết lập ArgoCD App-of-Apps điều phối `aws-load-balancer-controller` (`1.11.0`), `external-secrets` (`0.12.1`), `metrics-server` (`3.12.2`), `cluster-autoscaler` (`9.61.0` / `v1.36.2`) trên cụm tách AZ `app-a`/`app-b` (`NodeConfig maxPods: 110`), cùng stack PLG chịu lỗi 1 AZ trên App Node Groups (`kube-prometheus-stack 67.4.0` với `2` replica Prometheus phân tán 2 AZ và Grafana stateless qua RDS PostgreSQL, `grafana-community/loki 22.6.0` S3 + `emptyDir`, `grafana/alloy 1.17.0`).
 - **Mục tiêu 4 (Tách dữ liệu Managed & Vận hành sạch):** Thiết kế đồng bộ 5 AWS Managed Services (`RDS MySQL 8.0` & `PostgreSQL 16` Multi-AZ, `ElastiCache Valkey 7.2` 2-AZ TLS, `DynamoDB PAY_PER_REQUEST`, `SQS + DLQ`) kết hợp pipeline CI tự động kiểm tra IaC/GitOps và quy trình dọn dẹp hạ tầng theo thứ tự chuẩn.
 
 ### 6.2. Hạn chế và đánh đổi kiến trúc hiện tại
-1. **Phụ thuộc vùng lưu trữ EBS đơn AZ của tầng PLG:** Khác với 5 microservices hoàn toàn phi trạng thái (`0 PVC`), Prometheus (`20Gi`), Grafana (`5Gi`) và Loki TSDB (`10Gi` trên PVC `storage-observability-loki-0` dùng cho chỉ mục/WAL cục bộ, tách biệt với S3 lưu trữ dài hạn) sử dụng 3 PVC `gp3` gắn cục bộ theo 1 AZ (`WaitForFirstConsumer`), khiến việc cô lập AZ chứa PVC này làm pod giám sát tạm gián đoạn cho đến khi node trong AZ đó khôi phục.
-2. **Đánh đổi tính HA tầng điều phối:** Đặt `ArgoCD` (`7.7.16` / `v2.13.3`) ngay trong cụm workload giúp đơn giản hóa bootstrap đồ án nhưng chưa đạt chuẩn hub-and-spoke quản lý đa cụm từ Management Cluster độc lập kèm Redis HA 3 node, đồng thời cần bật `ServerSideDiff=true` kèm annotation `argocd.argoproj.io/compare-options: ServerSideDiff=true` để tương thích schema Kubernetes `1.36`.
+1. **Đánh đổi tính nhất quán metric và thành phần đơn lẻ trong tầng PLG:** Sau khi tách Grafana sang Multi-AZ RDS PostgreSQL (`emptyDir`), chuyển Loki sang `emptyDir` (`2Gi`) + S3 và nhân bản Prometheus lên `2` replica trên 2 AZ (`2 × 20Gi gp3`), tầng giám sát vẫn còn ba đánh đổi chính: (a) **`Alertmanager`** chỉ chạy `1` replica (dùng `emptyDir`, không có PVC); (b) hai pod Prometheus scrape độc lập mà chưa có lớp deduplicate/truy vấn hợp nhất, nên ngay sau khi một AZ phục hồi và pod mới lên lại, biểu đồ Grafana có thể lệch nhẹ độ dài lịch sử giữa hai pod tùy theo endpoint nhận truy vấn; và (c) Grafana dùng chung instance RDS PostgreSQL `orders` còn Loki `emptyDir` có thể mất một đoạn log đệm ngắn chưa kịp flush lên S3 nếu pod/AZ sập đột ngột.
+2. **Biên độ RAM trên `2` App node còn lại khi mất 1 AZ:** Ở cấu hình cơ sở `4` App node `t3.medium` (`app-a`: 2, `app-b`: 2), toàn bộ 5 microservices và stack PLG đều dồn lên `app-a`/`app-b`. Nếu mất trọn 1 AZ, các pod dồn sang `2` App node còn lại có thể đẩy `requests.memory` lên sát giới hạn RAM của `t3.medium` trong vài phút đầu trước khi `Cluster Autoscaler` mở rộng xong node thứ 3 của AZ sống (`max = 3`).
+3. **Đánh đổi tính HA tầng điều phối:** Đặt `ArgoCD` (`7.7.16` / `v2.13.3`) ngay trong cụm workload giúp đơn giản hóa bootstrap đồ án nhưng chưa đạt chuẩn hub-and-spoke quản lý đa cụm từ Management Cluster độc lập kèm Redis HA 3 node, đồng thời cần bật `ServerSideDiff=true` kèm annotation `argocd.argoproj.io/compare-options: ServerSideDiff=true` để tương thích schema Kubernetes `1.36`.
 
 ### 6.3. Hướng phát triển
 1. **Chuyển đổi lên Kubernetes Gateway API & Triển khai lũy tiến:** Áp dụng Gateway API tích hợp AWS Load Balancer Controller hoặc Amazon VPC Lattice để phân tách quyền quản trị hạ tầng mạng và định tuyến dịch vụ, kết hợp phân phối lưu lượng theo trọng số với Prometheus metrics để tự động rollback khi phát hiện lỗi HTTP 5xx.
 2. **Nâng cấp Compute sang Karpenter (`m7g.xlarge` `4 vCPU / 16 GiB RAM`) & ArgoCD `2.14+/3.x`:** Thay thế dần App Managed Node Group bằng **Karpenter** sử dụng dòng Graviton non-burstable (`m7g.xlarge` `4 vCPU / 16 GiB RAM`, `c7g.xlarge`) kết hợp `pause-pods` giữ sẵn dung lượng đệm và **Amazon Application Recovery Controller (ARC) Zonal Shift** để cắt lưu lượng khỏi AZ lỗi nhanh; đồng thời nâng cấp `argo-cd` lên `2.14+/3.x` tương thích đầy đủ schema K8s `1.36`.
-3. **Tách Observability chuẩn Multi-AZ:** Chuyển Prometheus sang ghi dài hạn lên Amazon Managed Service for Prometheus (AMP) hoặc Mimir/Thanos trên S3 và kết nối Grafana với RDS PostgreSQL để không phụ thuộc ổ đĩa EBS gắn theo một AZ.
+3. **Hợp nhất truy vấn & lưu trữ chỉ số dài hạn cho Observability (AMP / Thanos / Mimir):** Nâng cấp hai replica Prometheus scrape độc lập lên mô hình lưu trữ dài hạn và chống trùng lặp (deduplicate) như **Amazon Managed Service for Prometheus (AMP)** hoặc **Thanos / Grafana Mimir** trên S3 kết hợp cụm `Alertmanager` đa replica (HA clustering) để đồng bộ lịch sử metric giữa các AZ, đồng thời tách instance RDS PostgreSQL riêng cho Grafana khi mở rộng quy mô doanh nghiệp.
 
 ---
 
@@ -638,7 +645,7 @@ Bảng dưới đây tổng hợp các điểm kỹ thuật quan trọng cần l
 │   └── envs/prod.tfvars            # Cấu hình Production (`us-east-1`, Pay-as-you-go HA)
 ├── gitops/
 │   ├── bootstrap/                  # ArgoCD Applications theo sync-wave (1..3, gồm cluster-autoscaler, app-loki, app-alloy)
-│   ├── infrastructure/             # ClusterSecretStore (ESO) & cấu hình hạ tầng cụm
+│   ├── infrastructure/             # 00-monitoring-namespace.yaml, ClusterSecretStore (ESO) & grafana-external-secret.yaml
 │   └── apps/retail-store/          # 5 microservices v1.6.3, ESO, HPA (5/5), PDB, NetworkPolicy, Ingress TLS 1.3
 ├── .gitignore                      # Loại trừ .env*, *.tfstate*, *.pem, *.key và log nhạy cảm
 ├── README.md

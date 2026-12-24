@@ -60,6 +60,10 @@ for layer in 05-platform-addons 04-eks 03-data 02-security-edge 01-network; do
     for snap in "${PROJECT:-retail-store}-${ENV}-catalog-final" "${PROJECT:-retail-store}-${ENV}-orders-final"; do
       aws rds delete-db-snapshot --db-snapshot-identifier "$snap" --region "$AWS_REGION" >/dev/null 2>&1 || true
     done
+    # Force-delete Secrets Manager secrets (recovery_window=7 in prod) so rapid re-deploys do not fail
+    for sec in catalog/db orders/db checkout/valkey grafana/db; do
+      aws secretsmanager delete-secret --secret-id "${PROJECT:-retail-store}-${ENV}/${sec}" --force-delete-without-recovery --region "$AWS_REGION" >/dev/null 2>&1 || true
+    done
   fi
 done
 

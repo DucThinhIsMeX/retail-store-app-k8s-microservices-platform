@@ -6,8 +6,8 @@ Dự án thuộc học phần **NT114.R11 - Đồ án chuyên ngành (HK1, 2026-
 ## Cấu trúc thư mục
 
 - `iac/00-bootstrap` → `iac/05-platform-addons`: Hạ tầng Terraform phân tầng 6 lớp (`iac/envs/prod.tfvars`), gồm System Node Group (`2 × t3.medium` cố định) và 2 App Managed Node Groups tách theo từng AZ (`app-a`, `app-b`, `2..3 × t3.medium`/AZ, `NodeConfig maxPods: 110`).
-- `gitops/bootstrap`: ArgoCD App-of-Apps điều phối AWS LBC (`1.11.0`), External Secrets Operator (`0.12.1`), Metrics Server (`3.12.2`), Cluster Autoscaler (`9.61.0` / `v1.36.2`), PLG Observability (`kube-prometheus-stack 67.4.0`, `grafana-community/loki 22.6.0`, `grafana/alloy 1.17.0`), và `retail-store`.
-- `gitops/infrastructure`: `ClusterSecretStore` (ESO) kết nối AWS Secrets Manager.
+- `gitops/bootstrap`: ArgoCD App-of-Apps điều phối AWS LBC (`1.11.0`), External Secrets Operator (`0.12.1`), Metrics Server (`3.12.2`), Cluster Autoscaler (`9.61.0` / `v1.36.2`), PLG Observability chịu lỗi 1 AZ trên App Node Groups (`kube-prometheus-stack 67.4.0` với `2` replica Prometheus phân tán 2 AZ và Grafana stateless qua RDS PostgreSQL `orders`, `grafana-community/loki 22.6.0` S3 + `emptyDir` `2Gi`, `grafana/alloy 1.17.0`), và `retail-store`.
+- `gitops/infrastructure`: `00-monitoring-namespace.yaml`, `ClusterSecretStore` (ESO) kết nối AWS Secrets Manager, và `grafana-external-secret.yaml` (`grafana-db-secret` cho Grafana DB).
 - `gitops/apps/retail-store`: Manifests Kustomize cho 5 microservices (`ui`, `catalog`, `carts`, `checkout`, `orders`) kết nối Managed Services (`RDS MySQL`, `RDS PostgreSQL`, `SQS + DLQ`, `ElastiCache Valkey`, `DynamoDB`), `HPA` (`5/5` services), `PDB`, `TopologySpreadConstraints`, `NetworkPolicy`, Pod Security `restricted`, và Ingress HTTPS TLS 1.3 + AWS WAFv2.
 - `scripts/`: `00-preflight-check.sh`, `01-validate-all.sh`, `02-ha-test-suite.sh`, `03-print-dns-records.sh`, `99-safe-destroy.sh`.
 
@@ -47,10 +47,12 @@ for layer in 01-network 02-security-edge 03-data 04-eks; do
   fi
 done
 
-# 3. Điền các giá trị thực tế từ terraform output vào GitOps manifests trước khi push/sync ArgoCD
+# 3. Chuẩn bị trước khi push/sync ArgoCD:
 # - app-lbc.yaml: vpcId <- terraform -chdir=iac/01-network output -raw vpc_id
 # - 07-ingress.yaml: certificate-arn & wafv2-acl-arn <- terraform -chdir=iac/02-security-edge output
 # - app-loki.yaml: <ACCOUNT_ID> <- aws sts get-caller-identity --query Account --output text
+# - Sau khi `infrastructure-configs` (ESO) sync `grafana-db-secret`, khởi tạo database/role `grafana` (OWNER grafana) trên RDS PostgreSQL `orders` (`sslmode=require`) nếu chạy mới.
+# - Ghi chú nâng cấp tại chỗ dưới `ServerSideDiff=true`: nếu chuyển Loki/Grafana từ PVC cũ sang `emptyDir`, xóa `sts/observability-loki` và `deploy/observability-prometheus-grafana` một lần để ArgoCD tái tạo sạch.
 
 # 4. Xuất bản ghi CNAME ACM validation (nếu dùng DNS ngoài như ClouDNS)
 ./scripts/03-print-dns-records.sh
@@ -77,5 +79,6 @@ export DOMAIN_URL="https://app.retail-store-project.cloud-ip.cc"
 export ENV=prod
 export AWS_REGION=us-east-1
 export STATE_BUCKET="retail-store-${ENV}-tfstate-<ACCOUNT_ID>"
+# `99-safe-destroy.sh` tự động tắt `deletion_protection` RDS, dọn ingress/PVC, làm rỗng S3 Loki và force-delete 4 Secrets Manager secrets (`catalog/db`, `orders/db`, `checkout/valkey`, `grafana/db`).
 ./scripts/99-safe-destroy.sh
 ```

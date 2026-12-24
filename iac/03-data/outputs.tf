@@ -52,3 +52,8 @@ output "checkout_valkey_secret_arn" {
   description = "Secrets Manager ARN for checkout Valkey"
   value       = aws_secretsmanager_secret.checkout_valkey.arn
 }
+
+output "grafana_db_secret_arn" {
+  description = "Secrets Manager ARN for Grafana PostgreSQL database credentials"
+  value       = aws_secretsmanager_secret.grafana_db.arn
+}

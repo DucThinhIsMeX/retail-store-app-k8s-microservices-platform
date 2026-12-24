@@ -114,6 +114,11 @@ resource "random_password" "valkey_auth" {
   special = false
 }
 
+resource "random_password" "grafana_db" {
+  length  = 24
+  special = false
+}
+
 # --- 1. Catalog: Amazon RDS for MySQL ---
 resource "aws_db_instance" "catalog" {
   identifier     = "${local.name_prefix}-catalog-mysql"
@@ -324,5 +329,23 @@ resource "aws_secretsmanager_secret_version" "checkout_valkey" {
     auth_token = random_password.valkey_auth.result
     host       = aws_elasticache_replication_group.checkout.primary_endpoint_address
     port       = 6379
+  })
+}
+
+resource "aws_secretsmanager_secret" "grafana_db" {
+  name                    = "${local.name_prefix}/grafana/db"
+  kms_key_id              = local.data_kms_key_arn
+  recovery_window_in_days = var.environment == "dev" ? 0 : 7
+}
+
+resource "aws_secretsmanager_secret_version" "grafana_db" {
+  secret_id = aws_secretsmanager_secret.grafana_db.id
+  secret_string = jsonencode({
+    username = "grafana"
+    password = random_password.grafana_db.result
+    host     = aws_db_instance.orders.address
+    port     = aws_db_instance.orders.port
+    dbname   = "grafana"
+    endpoint = "${aws_db_instance.orders.address}:${aws_db_instance.orders.port}"
   })
 }
